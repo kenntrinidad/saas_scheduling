@@ -38,6 +38,36 @@ function MetricCard({ title, value, sub }: { title: string; value: string | numb
   );
 }
 
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading dashboard details" aria-busy="true">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-hidden="true">
+        {[0, 1, 2].map((item) => (
+          <div key={item} className="bg-white rounded-xl border border-neutral-200 p-5">
+            <div className="h-3 w-28 rounded bg-neutral-200 animate-pulse" />
+            <div className="mt-3 h-8 w-24 rounded bg-neutral-200 animate-pulse" />
+            <div className="mt-2 h-3 w-14 rounded bg-neutral-100 animate-pulse" />
+          </div>
+        ))}
+      </div>
+      {[0, 1, 2].map((item) => (
+        <div key={item} className="bg-white rounded-xl border border-neutral-200 p-5" aria-hidden="true">
+          <div className="h-4 w-40 rounded bg-neutral-200 animate-pulse" />
+          <div className="mt-5 grid grid-cols-3 gap-4">
+            {[0, 1, 2].map((column) => (
+              <div key={column} className="flex flex-col items-center gap-2">
+                <div className="h-3 w-16 rounded bg-neutral-100 animate-pulse" />
+                <div className="h-6 w-10 rounded bg-neutral-200 animate-pulse" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">Loading dashboard details…</span>
+    </div>
+  );
+}
+
 function PeriodBreakdown({ title, today, week, month }: { title: string; today: string | number; week: string | number; month: string | number }) {
   return (
     <div className="bg-white rounded-xl border border-neutral-200 p-5">
@@ -117,8 +147,8 @@ export default function DashboardPage() {
           <StatusBadge status={status} />
         </header>
 
-        {summaryLoading ? (
-          <div className="flex items-center justify-center h-48 text-sm text-neutral-500">Here's what's happening with your business today.…</div>
+        {summaryLoading && !summary ? (
+          <DashboardSkeleton />
         ) : summaryError ? (
           <div className="flex flex-col items-center justify-center h-48 text-center gap-3">
             <p className="text-sm text-red-600">{summaryError}</p>
