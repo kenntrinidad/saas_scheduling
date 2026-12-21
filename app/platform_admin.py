@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import engine
 from app.core.platform_migrations import initialize_platform
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.core.user_layout import match_existing_user_layout
 from app.crud.user import get_user_by_email
 from app.models.subscription import PlatformAdmin
@@ -32,6 +32,27 @@ def grant_admin(email: str, new_password: str | None = None) -> bool:
             raise ValueError("No active account matches that email")
         result = db.execute(insert(PlatformAdmin.__table__).values(user_id=user.id).on_conflict_do_nothing())
         return result.rowcount == 1
+
+
+def check_admin_account(email: str) -> None:
+    with Session(engine) as db:
+        user = get_user_by_email(db, email)
+        if user is None:
+            raise ValueError("No account with this email exists in the selected database.")
+        if not user.is_active:
+            raise ValueError("The account exists but is inactive.")
+        if db.get(PlatformAdmin, user.id) is None:
+            raise ValueError("The active account has no Platform Admin grant. Run the setup script with -GrantExisting.")
+        password_hash = user.hashed_password
+
+    password = getpass("Admin sign-in password to check: ")
+    try:
+        matches = verify_password(password, password_hash)
+    except ValueError:
+        raise ValueError("The account uses a password hash that the scheduler cannot verify.") from None
+    if not matches:
+        raise ValueError("The active Platform Admin account exists, but the password does not match.")
+    print("Active Platform Admin account and password verified in the selected database.")
 
 
 def integrity_failure_message(error: IntegrityError) -> str:
@@ -90,6 +111,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
     mode.add_argument("--check-connection", action="store_true", help="Check the deployed database without making changes")
+    mode.add_argument("--check-account", action="store_true", help="Check the admin role and password without changing the account")
     parser.add_argument("--existing-schema", action="store_true", help="Use a migrated database without running migrations or updating the billing plan")
     args = parser.parse_args()
     email = None
@@ -100,7 +122,7 @@ def main() -> None:
             parser.error("--email must be a valid email address")
 
     try:
-        if args.existing_schema or args.check_connection:
+        if args.existing_schema or args.check_connection or args.check_account:
             with engine.connect() as connection:
                 inspector = inspect(connection)
                 if not inspector.has_table("platform_admins", schema="public") or not inspector.has_table("users", schema="public"):
@@ -112,6 +134,9 @@ def main() -> None:
                     match_existing_user_layout(connection)
             print("Database connection verified.", flush=True)
             if args.check_connection:
+                return
+            if args.check_account:
+                check_admin_account(email)
                 return
 
         password = None

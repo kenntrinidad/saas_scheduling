@@ -145,10 +145,19 @@ def test_platform_billing_lifecycle(monkeypatch):
 
     from app.main import app
     from app.core.platform_migrations import initialize_platform
-    from app.platform_admin import grant_admin
+    from app.platform_admin import check_admin_account, grant_admin
 
     assert grant_admin("admin@example.com", new_password=PASSWORD)
     assert not grant_admin("admin@example.com")
+    with pytest.raises(ValueError, match="No account"):
+        check_admin_account("missing@example.com")
+    with pytest.raises(ValueError, match="no Platform Admin grant"):
+        check_admin_account("existing@example.com")
+    monkeypatch.setattr("app.platform_admin.getpass", lambda _: "incorrect-password")
+    with pytest.raises(ValueError, match="password does not match"):
+        check_admin_account("admin@example.com")
+    monkeypatch.setattr("app.platform_admin.getpass", lambda _: PASSWORD)
+    check_admin_account("admin@example.com")
     admin = login(app, "admin@example.com")
     me = call(app, "GET", "/auth/me", 200, token=admin)
     assert me["is_platform_admin"] and me["workspace"] is None

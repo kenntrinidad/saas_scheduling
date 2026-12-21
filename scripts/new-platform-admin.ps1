@@ -13,6 +13,9 @@ Creates a standalone Platform Admin in the scheduler's deployed PostgreSQL datab
 
 .EXAMPLE
 .\scripts\new-platform-admin.ps1 -CheckConnection -ConnectionParts
+
+.EXAMPLE
+.\scripts\new-platform-admin.ps1 -CheckAccount -ConnectionParts -Email owner@example.com
 #>
 [CmdletBinding()]
 param(
@@ -22,7 +25,9 @@ param(
 
     [switch]$ConnectionParts,
 
-    [switch]$CheckConnection
+    [switch]$CheckConnection,
+
+    [switch]$CheckAccount
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,8 +35,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $CheckConnection -and [string]::IsNullOrWhiteSpace($Email)) {
     throw 'Supply -Email to create or grant access to an admin account.'
 }
-if ($CheckConnection -and $GrantExisting) {
-    throw 'Use -CheckConnection by itself or with -ConnectionParts.'
+if (($CheckConnection -and ($GrantExisting -or $CheckAccount)) -or ($CheckAccount -and $GrantExisting)) {
+    throw 'Choose one of -CheckConnection, -CheckAccount, or -GrantExisting.'
 }
 
 function Test-RenderHost([string]$HostName) {
@@ -86,7 +91,9 @@ if ($CheckConnection) {
     $appArguments += '--check-connection'
 } else {
     $appArguments += @('--email', $Email)
-    if (-not $GrantExisting) {
+    if ($CheckAccount) {
+        $appArguments += '--check-account'
+    } elseif (-not $GrantExisting) {
         $appArguments += '--create-account'
     }
 }
