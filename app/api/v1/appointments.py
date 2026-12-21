@@ -1,7 +1,7 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_workspace_db, get_current_user
 from app.schemas.appointment import AppointmentCreate, AppointmentOut, AppointmentStatusUpdate
 from app.services.booking import create_appointment
 from app.crud import appointment as appointment_crud
@@ -15,7 +15,7 @@ def list_appointments(
     date_from: datetime | None = Query(None, alias="from"),
     date_to: datetime | None = Query(None, alias="to"),
     staff_id: int | None = Query(None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     return appointment_crud.list_appointments(db, date_from=date_from, date_to=date_to, staff_id=staff_id)
@@ -24,7 +24,7 @@ def list_appointments(
 @router.post("/appointments", response_model=AppointmentOut, status_code=201)
 def book_appointment(
     appointment_in: AppointmentCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     try:
@@ -43,7 +43,7 @@ def book_appointment(
 def update_status(
     appointment_id: int,
     status_in: AppointmentStatusUpdate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     appointment = appointment_crud.update_appointment_status(db, appointment_id, status_in.status)

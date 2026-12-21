@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
+import { API_BASE } from "@/lib/api-base";
+import { useAccount } from "@/components/AuthGuard";
 
 const links = [
   ["/", "Dashboard"],
@@ -190,9 +190,13 @@ function NavigationLinks({
   pendingCount: number;
   onNavigate?: () => void;
 }) {
+  const account = useAccount();
+  const availableLinks: (readonly [string, string])[] = [...links];
+  if (account?.is_owner) availableLinks.push(["/billing", "Subscription billing"]);
+  if (account?.is_platform_admin) availableLinks.push(["/admin", "Platform Admin"]);
   return (
     <nav aria-label="Main navigation" className="flex-1 space-y-1">
-      {links.map(([href, label]) => {
+      {availableLinks.map(([href, label]) => {
         const isActive = href === pathname;
         const showBadge = href === "/booking-requests" && pendingCount > 0;
         return (

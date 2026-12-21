@@ -1,6 +1,6 @@
-﻿import type { DashboardSummary, DashboardEarnings } from "./dashboard.types";
+import type { DashboardSummary, DashboardEarnings } from "./dashboard.types";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "https://saas-scheduling.onrender.com/api/v1";
+import { API_BASE as BASE_URL } from "@/lib/api-base";
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;

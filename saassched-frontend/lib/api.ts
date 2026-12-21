@@ -1,10 +1,16 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://saas-scheduling.onrender.com/api/v1";
+import { API_BASE as API_URL } from "@/lib/api-base";
 
-export async function apiFetch(endpoint: string, options: RequestInit = {}) {
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
     ...(options.headers as Record<string, string>),
   };
 
@@ -19,7 +25,13 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.detail || "Something went wrong");
+    const detail = error.detail;
+    const message = typeof detail === "string"
+      ? detail
+      : Array.isArray(detail) && typeof detail[0]?.msg === "string"
+        ? detail[0].msg
+        : `Request failed (${response.status})`;
+    throw new ApiError(response.status, message);
   }
 
   return response.json();

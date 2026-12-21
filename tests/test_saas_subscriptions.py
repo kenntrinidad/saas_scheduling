@@ -1,0 +1,204 @@
+"""API and migration acceptance checks against an explicitly selected empty PostgreSQL database."""
+
+import asyncio
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from urllib.parse import urlencode
+
+import pytest
+from sqlalchemy import inspect
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateSchema
+
+
+TEST_DATABASE = os.getenv("SAAS_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not TEST_DATABASE, reason="Set SAAS_TEST_DATABASE_URL to an empty PostgreSQL database")
+PASSWORD = "local-test-password"
+
+
+def api(app, method, path, *, body=None, token=None, form=False):
+    async def run():
+        assert "?" not in path
+        headers = []
+        if token:
+            headers.append((b"authorization", f"Bearer {token}".encode()))
+        payload = b""
+        if body is not None:
+            content_type = "application/x-www-form-urlencoded" if form else "application/json"
+            headers.append((b"content-type", content_type.encode()))
+            payload = (urlencode(body) if form else json.dumps(body)).encode()
+        messages = []
+
+        async def receive():
+            return {"type": "http.request", "body": payload}
+
+        async def send(message):
+            messages.append(message)
+
+        await app({
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": method, "scheme": "http", "path": f"/api/v1{path}",
+            "root_path": "", "query_string": b"", "headers": headers,
+            "client": ("local", 10000), "server": ("local", 80),
+        }, receive, send)
+        return messages[0]["status"], json.loads(b"".join(item.get("body", b"") for item in messages[1:]))
+
+    return asyncio.run(run())
+
+
+def call(app, method, path, status, **kwargs):
+    received, result = api(app, method, path, **kwargs)
+    assert received == status, (method, path, received, result)
+    return result
+
+
+def login(app, email):
+    return call(app, "POST", "/auth/login", 200, form=True, body={
+        "username": email, "password": PASSWORD,
+    })["access_token"]
+
+
+def enroll(app, name):
+    email = f"{name.lower()}@example.com"
+    account = call(app, "POST", "/auth/register", 201, body={
+        "email": email, "business_name": name, "password": PASSWORD,
+    })
+    return account["workspace"], login(app, email)
+
+
+def test_platform_billing_lifecycle(monkeypatch):
+    from app.core.config import settings
+    from app.core.database import Base, engine
+    from app.core.security import hash_password
+    from app.core.workspaces import create_shared_tables, workspace_schema_map, workspace_tables
+    from app.models.client import Client
+    from app.models.subscription import SaasSubscription
+    from app.models.tenant import Tenant, TenantMembership
+    from app.models.user import User
+
+    if engine.url != make_url(TEST_DATABASE) or engine.dialect.name != "postgresql":
+        pytest.fail("DATABASE_URL must match SAAS_TEST_DATABASE_URL on a disposable PostgreSQL database")
+    if inspect(engine).get_table_names(schema="public"):
+        pytest.fail("The selected acceptance-test database must have an empty public schema")
+
+    monkeypatch.setattr(settings, "SAAS_MONTHLY_AMOUNT", Decimal("450.00"))
+    monkeypatch.setattr(settings, "SAAS_CURRENCY", "PHP")
+    monkeypatch.setattr(settings, "SAAS_PAYMENT_INSTRUCTIONS", "Local test instructions")
+    password_hash = hash_password(PASSWORD)
+
+    # Build a workspace from the version before billing was introduced.
+    with engine.begin() as connection:
+        create_shared_tables(connection)
+        connection.execute(CreateSchema("tenant_existing_check"))
+        connection.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))
+        Base.metadata.create_all(connection, tables=workspace_tables(), checkfirst=False)
+    with Session(engine) as db, db.begin():
+        legacy_account = User(email="existing@example.com", hashed_password=password_hash, is_owner=True)
+        db.add(legacy_account)
+        db.flush()
+        legacy = Tenant(name="Existing", slug="existing-link", schema_name="tenant_existing_check", owner_id=legacy_account.id)
+        db.add(legacy)
+        db.flush()
+        db.add(TenantMembership(user_id=legacy_account.id, tenant_id=legacy.id))
+    with Session(engine.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))) as db, db.begin():
+        db.add(Client(full_name="Existing client"))
+
+    from app.main import app
+    from app.core.platform_migrations import initialize_platform
+    from app.platform_admin import grant_admin
+
+    assert grant_admin("admin@example.com", new_password=PASSWORD)
+    assert not grant_admin("admin@example.com")
+    admin = login(app, "admin@example.com")
+    me = call(app, "GET", "/auth/me", 200, token=admin)
+    assert me["is_platform_admin"] and me["workspace"] is None
+    legacy_token = login(app, "existing@example.com")
+    assert call(app, "GET", "/auth/me", 200, token=legacy_token)["workspace_access"]["state"] == "legacy"
+    assert call(app, "GET", "/clients/1", 200, token=legacy_token)["full_name"] == "Existing client"
+    call(app, "GET", "/public/existing-link/booking", 200)
+
+    first, owner = enroll(app, "First")
+    second, other = enroll(app, "Second")
+    p1 = f"/admin/workspaces/{first['id']}"
+    p2 = f"/admin/workspaces/{second['id']}"
+    public = f"/public/{first['slug']}"
+    call(app, "GET", "/clients", 403, token=owner)
+    call(app, "GET", f"{public}/booking", 404)
+    call(app, "GET", "/admin/workspaces", 403, token=owner)
+    with Session(engine) as db, db.begin():
+        staff_account = User(email="staff@example.com", hashed_password=password_hash)
+        db.add(staff_account)
+        db.flush()
+        db.add(TenantMembership(user_id=staff_account.id, tenant_id=first["id"]))
+    staff = login(app, "staff@example.com")
+    call(app, "GET", "/admin/workspaces", 403, token=staff)
+    call(app, "GET", "/billing", 403, token=staff)
+    call(app, "GET", "/clients", 403, token=staff)
+    assert call(app, "GET", "/billing", 200, token=owner)["access"]["state"] == "pending"
+    call(app, "GET", "/admin/workspaces", 200, token=admin)
+    # Re-running the migration must preserve the new signups' pending access.
+    with engine.begin() as connection:
+        initialize_platform(connection)
+    call(app, "GET", "/clients", 403, token=owner)
+
+    payment = call(app, "POST", "/billing/payments", 201, token=owner, body={"reference": "FIRST-001"})
+    assert payment["amount"] == "450.00" and payment["state"] == "pending"
+    assert call(app, "GET", "/billing", 200, token=other)["payments"] == []
+    call(app, "POST", "/billing/payments", 409, token=owner, body={"reference": "FIRST-002"})
+    call(app, "GET", f"{public}/booking", 404)
+    confirm_path = f"{p1}/payments/{payment['id']}/confirm"
+    paid_date = {"paid_on": datetime.now(timezone.utc).date().isoformat()}
+    call(app, "POST", confirm_path, 403, token=owner, body=paid_date)
+    call(app, "POST", f"{p2}/payments/{payment['id']}/confirm", 404, token=admin, body=paid_date)
+
+    # Repeat the confirmation concurrently to exercise the workspace lock.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(call, app, "POST", confirm_path, 200, token=admin, body=paid_date) for _ in range(2)]
+        approved, repeat = [job.result() for job in jobs]
+    assert repeat["period_end"] == approved["period_end"]
+    assert len(call(app, "GET", f"{p1}/audit", 200, token=admin)) == 1
+    call(app, "GET", f"{public}/booking", 200)
+    call(app, "POST", f"{public}/booking-requests", 201, body={
+        "full_name": "Booking for First", "phone": "1234", "preferred_time": "2030-01-01T09:00:00+08:00",
+    })
+    call(app, "GET", "/clients", 200, token=staff)
+    call(app, "GET", "/clients", 403, token=other)
+    assert call(app, "GET", "/payments", 200, token=owner) == []
+
+    renewal = call(app, "POST", "/billing/payments", 201, token=owner, body={"reference": "FIRST-002"})
+    renewed = call(app, "POST", f"{p1}/payments/{renewal['id']}/confirm", 200, token=admin, body=paid_date)
+    assert renewed["period_start"] == approved["period_end"]
+    assert renewed["period_end"] > renewed["period_start"]
+
+    call(app, "PATCH", f"{p1}/status", 200, token=admin, body={"suspended": True, "reason": "Test suspension"})
+    call(app, "GET", f"{public}/booking", 404)
+    call(app, "GET", "/booking-requests", 403, token=owner)
+    assert call(app, "GET", "/billing", 200, token=owner)["access"]["reason"] == "workspace_suspended"
+    with Session(engine) as db, db.begin():
+        subscription = db.get(SaasSubscription, first["id"])
+        subscription.period_start = datetime.now(timezone.utc) - timedelta(days=31)
+        subscription.period_end = datetime.now(timezone.utc) - timedelta(seconds=1)
+    restored = call(app, "PATCH", f"{p1}/status", 200, token=admin, body={"suspended": False, "reason": "Test restore"})
+    assert restored["state"] == "expired" and not restored["allowed"]
+    call(app, "GET", "/clients", 403, token=owner)
+    call(app, "GET", f"{public}/booking", 404)
+
+    renewal = call(app, "POST", "/billing/payments", 201, token=owner, body={"reference": "FIRST-003"})
+    call(app, "POST", f"{p1}/payments/{renewal['id']}/confirm", 200, token=admin, body=paid_date)
+    requests = call(app, "GET", "/booking-requests", 200, token=owner)
+    assert [item["full_name"] for item in requests] == ["Booking for First"]
+    call(app, "GET", f"{public}/booking", 200)
+
+    duplicate = call(app, "POST", "/billing/payments", 201, token=other, body={"reference": "first-003"})
+    call(app, "POST", f"{p2}/payments/{duplicate['id']}/confirm", 409, token=admin, body=paid_date)
+    call(app, "POST", f"{p2}/payments/{duplicate['id']}/reject", 200, token=admin, body={"reason": "Reference already used"})
+    trial = call(app, "POST", f"{p2}/trial", 200, token=admin, body={
+        "reason": "Pilot access", "period_end": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+    })
+    assert trial["allowed"] and trial["state"] == "trial"
+    assert call(app, "GET", "/booking-requests", 200, token=other) == []
+    assert call(app, "GET", "/clients/1", 200, token=legacy_token)["full_name"] == "Existing client"

@@ -6,7 +6,7 @@
 import type { ClientDTO, CreateClientPayload, UpdateClientPayload } from "./types";
 import { transformClient } from "./types";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000/api/v1";
+import { API_BASE as BASE_URL } from "@/lib/api-base";
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;

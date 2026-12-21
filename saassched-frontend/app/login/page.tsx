@@ -2,15 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-
-//const API_BASE = "http://127.0.0.1:8000";
-//const API_BASE = "https://saas-scheduling.onrender.com";
-// Use environment variable. Fallback only for local development.
-  const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1").replace(/\/api\/v1\/?$/, "");
+import { API_BASE } from "@/lib/api-base";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [businessName, setBusinessName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -22,11 +20,24 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      if (registering) {
+        const registration = await fetch(`${API_BASE}/auth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ business_name: businessName, email, password }),
+        });
+        if (!registration.ok) {
+          const data = await registration.json();
+          throw new Error(typeof data.detail === "string" ? data.detail : "Check your business name, email, and password.");
+        }
+        setRegistering(false);
+      }
+
       const formData = new FormData();
       formData.append("username", email);
       formData.append("password", password);
 
-      const response = await fetch(`${API_BASE}/api/v1/auth/login`, {
+      const response = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         body: formData,
       });
@@ -40,8 +51,7 @@ export default function LoginPage() {
       // Save the token
       localStorage.setItem("token", data.access_token);
 
-      // Redirect to Dashboard
-      router.push("/");
+      router.replace(registering ? "/billing" : "/");
     } catch (err: any) {
       setError(err.message || "Something went wrong");
     } finally {
@@ -100,9 +110,9 @@ export default function LoginPage() {
         <section className="flex items-center justify-center px-6 py-12 sm:px-12 lg:px-16">
           <div className="w-full max-w-md">
             <div className="mb-6">
-              <p className="text-sm font-semibold text-blue-600">Welcome back</p>
-              <h2 className="mt-2 text-3xl font-bold text-gray-900">Sign in to continue</h2>
-              <p className="mt-2 text-sm text-gray-500">Ready to get things scheduled?</p>
+              <h2 className="text-3xl font-bold text-gray-900">
+                {registering ? "Create your business workspace" : "Sign in to continue"}
+              </h2>
             </div>
 
             {error && (
@@ -112,6 +122,22 @@ export default function LoginPage() {
             )}
 
             <form onSubmit={handleLogin} className="space-y-4">
+              {registering && (
+                <div>
+                  <label htmlFor="business-name" className="mb-1 block text-sm font-medium text-gray-700">
+                    Business name
+                  </label>
+                  <input
+                    id="business-name"
+                    autoComplete="organization"
+                    required
+                    maxLength={200}
+                    value={businessName}
+                    onChange={(e) => setBusinessName(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
               <div>
                 <label htmlFor="email" className="mb-1 block text-sm font-medium text-gray-700">
                   Email
@@ -136,6 +162,8 @@ export default function LoginPage() {
                     id="password"
                     type={showPassword ? "text" : "password"}
                     required
+                    minLength={registering ? 8 : undefined}
+                    autoComplete={registering ? "new-password" : "current-password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full rounded-lg border border-gray-300 px-4 py-2.5 pr-12 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -157,9 +185,20 @@ export default function LoginPage() {
                 disabled={loading}
                 className="w-full rounded-lg bg-blue-600 py-2.5 font-medium text-white transition hover:bg-blue-700 disabled:bg-blue-400"
               >
-                {loading ? "Logging in..." : "Login"}
+                {registering ? (loading ? "Creating workspace…" : "Create workspace") : (loading ? "Signing in…" : "Sign in")}
               </button>
             </form>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setRegistering((value) => !value);
+                setError("");
+              }}
+              className="mt-4 text-sm font-medium text-blue-700 hover:underline"
+            >
+              {registering ? "Already have an account? Sign in" : "Create a business account"}
+            </button>
           </div>
         </section>
       </div>

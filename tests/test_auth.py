@@ -12,7 +12,7 @@ from app.schemas.user import PasswordResetRequest
 
 @pytest.fixture
 def db():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite:///:memory:", execution_options={"schema_translate_map": {"workspace": None}})
     Base.metadata.create_all(engine)
     session = sessionmaker(bind=engine)()
     yield session

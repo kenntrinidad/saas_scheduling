@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from app.api.deps import get_db, get_current_owner
+from app.api.deps import get_workspace_db, get_current_owner
 from app.schemas.booking_request import BookingRequestOut, BookingRequestApprove
 from app.models.booking_request import BookingRequestStatus
 from app.crud import booking_request as booking_request_crud
@@ -36,21 +36,21 @@ def _find_or_create_client(db: Session, full_name: str, phone: str | None, email
 @router.get("/booking-requests", response_model=list[BookingRequestOut])
 def list_requests(
     status: BookingRequestStatus | None = None,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     return booking_request_crud.get_booking_requests(db, status)
 
 
 @router.get("/booking-requests/pending-count")
-def pending_count(db: Session = Depends(get_db), current_user=Depends(get_current_owner)):
+def pending_count(db: Session = Depends(get_workspace_db), current_user=Depends(get_current_owner)):
     return {"count": booking_request_crud.count_pending_booking_requests(db)}
 
 
 @router.post("/booking-requests/{request_id}/approve", response_model=BookingRequestOut)
 def approve_booking_request(
     request_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     req = booking_request_crud.get_booking_request(db, request_id)
@@ -67,7 +67,7 @@ def approve_booking_request(
 @router.post("/booking-requests/{request_id}/reject", response_model=BookingRequestOut)
 def reject_booking_request(
     request_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     req = booking_request_crud.get_booking_request(db, request_id)
@@ -81,7 +81,7 @@ def reject_booking_request(
 @router.post("/booking-requests/{request_id}/approve", response_model=BookingRequestOut)
 def approve_booking_request(
     request_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     req = booking_request_crud.get_booking_request(db, request_id)

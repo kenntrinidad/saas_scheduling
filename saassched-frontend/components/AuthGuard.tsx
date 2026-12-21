@@ -1,29 +1,99 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { ApiError, apiFetch } from "@/lib/api";
+import type { Account } from "@/lib/subscriptions";
 
-export default function AuthGuard({ children }: { children: React.ReactNode }) {
+const AccountContext = createContext<Account | null>(null);
+export const useAccount = () => useContext(AccountContext);
+
+export function SignOut({ className }: { className?: string }) {
   const router = useRouter();
-  const [checked, setChecked] = useState(false);
+  return <button className={className} onClick={() => {
+    localStorage.removeItem("token");
+    router.replace("/login");
+  }}>Sign out</button>;
+}
+
+export default function AuthGuard({
+  children,
+  mode = "workspace",
+}: {
+  children: ReactNode;
+  mode?: "workspace" | "billing" | "admin";
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [account, setAccount] = useState<Account | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      router.push("/login");
-    } else {
-      setChecked(true);
+    if (!localStorage.getItem("token")) {
+      router.replace("/login");
+      return;
     }
-  }, [router]);
 
-  if (!checked) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="text-gray-600">Checking authentication...</p>
-      </div>
-    );
+    const controller = new AbortController();
+    let checking = false;
+    async function check() {
+      if (checking) return;
+      checking = true;
+      try {
+        const user = await apiFetch<Account>("/auth/me", { signal: controller.signal, cache: "no-store" });
+        if (controller.signal.aborted) return;
+        setAccount(user);
+        setError("");
+        if (mode === "workspace" && !user.workspace && user.is_platform_admin) {
+          router.replace("/admin");
+        } else if (mode === "workspace" && user.is_owner && !user.workspace_access?.allowed) {
+          router.replace("/billing");
+        }
+      } catch (problem) {
+        if (controller.signal.aborted) return;
+        if (problem instanceof ApiError && problem.status === 401) {
+          localStorage.removeItem("token");
+          router.replace("/login");
+        } else {
+          setError("Could not check your account. Reload to try again.");
+        }
+        setAccount(null);
+      } finally {
+        checking = false;
+      }
+    }
+
+    void check();
+    window.addEventListener("focus", check);
+    const timer = window.setInterval(check, 30_000);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
+  }, [mode, pathname, router]);
+
+  if (!account) {
+    return <main className="mx-auto max-w-xl p-8 text-slate-700" aria-live="polite">
+      {error || "Checking your account…"}
+    </main>;
   }
 
-  return <>{children}</>;
+  const allowed = mode === "admin" ? account.is_platform_admin
+    : mode === "billing" ? account.is_owner && account.workspace !== null
+    : account.workspace_access?.allowed;
+  if (!allowed) {
+    const message = mode === "admin" ? "Platform administrator access is required."
+      : mode === "billing" ? "Only the business owner can manage billing."
+      : account.is_owner || (!account.workspace && account.is_platform_admin) ? "Opening your account…"
+      : "Scheduling is unavailable. Contact your business owner.";
+    return <main className="mx-auto max-w-xl space-y-4 p-8 text-slate-800">
+      <p>{message}</p>
+      {mode === "admin" && account.workspace && <Link href="/" className="underline">Workspace</Link>}
+      {mode === "billing" && account.is_platform_admin && <Link href="/admin" className="underline">Platform Admin</Link>}
+      <SignOut className="block text-sm underline" />
+    </main>;
+  }
+  return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>;
 }

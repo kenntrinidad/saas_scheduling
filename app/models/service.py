@@ -1,9 +1,9 @@
 from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime
 from sqlalchemy.sql import func
-from app.core.database import Base
+from app.core.database import WorkspaceRecord
 
 
-class Service(Base):
+class Service(WorkspaceRecord):
     __tablename__ = "services"
 
     id = Column(Integer, primary_key=True, index=True)

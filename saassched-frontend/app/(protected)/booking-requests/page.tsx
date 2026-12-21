@@ -1,9 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
+import { API_BASE } from "@/lib/api-base";
 
 type RequestStatus = "pending" | "approved" | "rejected";
 
@@ -52,6 +52,13 @@ export default function BookingRequestsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingId, setActingId] = useState<number | null>(null);
+  const [bookingSlug, setBookingSlug] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ workspace: { slug: string } }>("/auth/me")
+      .then((account) => setBookingSlug(account.workspace.slug))
+      .catch(() => setBookingSlug(null));
+  }, []);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -100,6 +107,11 @@ export default function BookingRequestsPage() {
             <p className="mt-1 text-sm text-neutral-500">
               Review customer appointment requests from the public form.
             </p>
+            {bookingSlug && (
+              <Link href={`/book/${bookingSlug}`} className="mt-2 inline-block text-sm font-medium text-teal-700 underline">
+                Open your public booking page
+              </Link>
+            )}
           </div>
           <select
             value={status}

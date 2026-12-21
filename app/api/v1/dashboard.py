@@ -5,7 +5,7 @@ from time import perf_counter
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_workspace_db, get_current_user
 from app.crud import dashboard as dashboard_crud
 from app.schemas.dashboard import DashboardSummaryOut, DashboardEarningsOut
 
@@ -30,7 +30,7 @@ def _month_bounds(today: date) -> tuple[date, date]:
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummaryOut)
-def dashboard_summary(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+def dashboard_summary(db: Session = Depends(get_workspace_db), current_user=Depends(get_current_user)):
     started_at = perf_counter()
     today = date.today()  # TODO: use Asia/Manila-aware "today" once timezone handling is added project-wide
     week_start, week_end = _week_bounds(today)
@@ -55,7 +55,7 @@ def dashboard_summary(db: Session = Depends(get_db), current_user=Depends(get_cu
 def dashboard_earnings(
     start_date: date,
     end_date: date,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     if start_date > end_date:

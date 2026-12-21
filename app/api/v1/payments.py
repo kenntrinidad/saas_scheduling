@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from datetime import date
-from app.api.deps import get_db, get_current_user, get_current_owner
+from app.api.deps import get_workspace_db, get_current_user, get_current_owner
 from app.schemas.payment import PaymentCreate, PaymentOut, PaymentStatusUpdate, AppointmentBillingOut
 from app.crud import payment as payment_crud
 from app.crud.appointment import get_appointment
@@ -16,7 +16,7 @@ def list_payments(
     from_: date | None = Query(None, alias="from"),
     to: date | None = Query(None),
     method: PaymentMethod | None = Query(None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     return payment_crud.get_payments_filtered(db, from_, to, method)
@@ -25,7 +25,7 @@ def list_payments(
 @router.post("/payments", response_model=PaymentOut, status_code=201)
 def record_payment(
     payment_in: PaymentCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     if payment_in.appointment_id is not None:
@@ -38,7 +38,7 @@ def record_payment(
 @router.get("/appointments/{appointment_id}/billing", response_model=AppointmentBillingOut)
 def read_appointment_billing(
     appointment_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
     appointment = get_appointment(db, appointment_id)
@@ -62,7 +62,7 @@ def read_appointment_billing(
 def update_status(
     payment_id: int,
     status_in: PaymentStatusUpdate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     payment = payment_crud.update_payment_status(db, payment_id, status_in.status)

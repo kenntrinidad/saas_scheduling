@@ -15,7 +15,7 @@ from app.crud.client import update_client
 
 @pytest.fixture
 def db():
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite:///:memory:", execution_options={"schema_translate_map": {"workspace": None}})
     Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
     session = SessionLocal()

@@ -2,9 +2,9 @@
 
 from sqlalchemy import Column, Integer, String, Text, DateTime
 from sqlalchemy.sql import func
-from app.core.database import Base
+from app.core.database import WorkspaceRecord
 
-class Client(Base):
+class Client(WorkspaceRecord):
     __tablename__ = "clients"
 
     id = Column(Integer, primary_key=True, index=True)

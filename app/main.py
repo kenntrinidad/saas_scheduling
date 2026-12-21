@@ -1,7 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.core.database import engine, Base
-from app.models import user, staff, client, service, staff_schedule, appointment, payment, booking_request  # noqa: F401
+from app.core.config import settings
+from app.core.database import engine
+from app.core.platform_migrations import initialize_platform
 from app.api.v1 import (
     auth,
     availability,
@@ -16,9 +17,14 @@ from app.api.v1 import (
     dashboard,
     booking_requests,
     public_booking,
+    subscriptions,
 )
 
-Base.metadata.create_all(bind=engine)
+if engine.dialect.name != "postgresql":
+    raise RuntimeError("The scheduling API requires PostgreSQL for workspace schemas")
+
+with engine.begin() as connection:
+    initialize_platform(connection)
 
 app = FastAPI(
     title="SAAS Scheduling API",
@@ -30,7 +36,14 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://192.168.68.117:3000",
         "https://saas-scheduling.vercel.app",
+        *[
+            origin.strip()
+            for origin in settings.ADDITIONAL_FRONTEND_ORIGINS.split(",")
+            if origin.strip()
+        ],
     ],
     allow_origin_regex=r"https://saas-scheduling[a-z0-9-]*\.vercel\.app",
     allow_credentials=True,
@@ -40,6 +53,7 @@ app.add_middleware(
 
 app.include_router(health.router, prefix="/api/v1", tags=["Health"])
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Auth"])
+app.add_api_route("/api/auth/me", auth.read_current_user, methods=["GET"], include_in_schema=False)
 app.include_router(availability.router, prefix="/api/v1", tags=["Availability"])
 app.include_router(services.router, prefix="/api/v1", tags=["Services"])
 app.include_router(clients.router, prefix="/api/v1", tags=["Clients"])
@@ -51,6 +65,8 @@ app.include_router(reports.router, prefix="/api/v1", tags=["Reports"])
 app.include_router(dashboard.router, prefix="/api/v1", tags=["Dashboard"])
 app.include_router(booking_requests.router, prefix="/api/v1", tags=["Booking Requests"])
 app.include_router(public_booking.router, prefix="/api/v1", tags=["Public Booking"])
+app.include_router(subscriptions.router, prefix="/api/v1", tags=["Subscription Billing"])
+app.include_router(subscriptions.admin, prefix="/api/v1", tags=["Platform Admin"])
 
 
 @app.get("/")

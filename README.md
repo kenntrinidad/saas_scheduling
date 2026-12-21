@@ -2,8 +2,12 @@
 Run environment
 python -m venv venv
 venv\Scripts\activate
-#pip install -r requirements.txt
+# pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
+
+# credentials
+admin@example.com
+password@123
 
 # To Test in Pytest
 pytest tests/test_booking.py -v
@@ -159,6 +163,12 @@ python -m uvicorn app.main:app --reload
 ```
 Swagger UI: `http://127.0.0.1:8000/docs`
 
+The frontend uses `NEXT_PUBLIC_API_URL` from `saassched-frontend/.env.local`.
+For a browser on another device, the API URL must use the development machine's
+LAN address, and Uvicorn must listen on that interface. If you use a different
+frontend address or port, add its full origin to `ADDITIONAL_FRONTEND_ORIGINS`
+in the backend `.env`. Use commas to separate multiple origins.
+
 Run tests:
 ```powershell
 pytest tests/test_booking.py -v
@@ -166,14 +176,99 @@ pytest tests/test_booking.py -v
 
 ## Auth Model
 
-- Public self-registration (`POST /auth/register`) always creates an **owner**
-  account — this is meant for "a new business signs up," not general signup.
-- Staff accounts are **invite-only**: there is currently no API endpoint for
-  an owner to create a staff login (see Known Gaps below) — done via a
-  one-off script calling `create_user(..., is_owner=False)` directly.
+- From the sign-in page, choose **Create a business account**. The API accepts
+  `business_name`, `email`, and `password` at `POST /api/v1/auth/register`.
+  Signup creates the first owner and a dedicated PostgreSQL schema in one
+  transaction. User accounts and workspace memberships live in `public`.
+- The backend resolves the workspace from the signed-in account and qualifies
+  business queries with its schema. For local setup, the database role needs
+  permission to create schemas in the configured database.
+- Each business can open its own public booking page from **Booking Requests**.
+  Share the `/book/{slug}` link with customers. The workspace slug is also
+  returned by `GET /api/v1/auth/me`.
+- Staff profiles can be created without a login. A staff login must have a
+  workspace membership and can only be linked within that workspace.
 - JWT bearer tokens, 60-minute expiry by default.
 - `get_current_owner` dependency enforces owner-only actions (creating staff
   profiles, services, staff schedules).
+
+### SaaS subscriptions and Platform Admin
+
+Set the following in the backend `.env` before you accept customer payments.
+
+| Setting | Value |
+|---|---|
+| `SAAS_MONTHLY_PLAN_NAME` | The customer-facing plan name. Defaults to `Monthly`. |
+| `SAAS_MONTHLY_AMOUNT` | Your monthly price as a positive decimal, with at most two decimal places. There is no default price. |
+| `SAAS_CURRENCY` | A three-letter currency code. Defaults to `PHP`. |
+| `SAAS_PAYMENT_INSTRUCTIONS` | Instructions for paying and finding the transaction reference. |
+| `SAAS_SUPPORT_EMAIL` | The support address shown to business owners on the billing page. |
+
+The API applies the `0001_platform_subscriptions` revision to the shared
+PostgreSQL schema on startup. Back up the database before upgrading. The
+configured database role needs permission to create the shared tables as
+well as workspace schemas. Restart after changing the plan configuration.
+Existing payment submissions retain the price and currency quoted when they
+were submitted.
+
+Grant Platform Admin access to a trusted, existing active account from the
+backend environment. Public registration only grants business owner access.
+
+```powershell
+python -m app.platform_admin --email admin@example.com
+```
+
+To create a separate platform account without a business, add
+`--create-account`. The command prompts for its password.
+
+Sign in and open `/admin`. Search for a business and select it to see its
+payments and admin activity. Compare each reference and amount with the
+payment you actually received before selecting **Review and confirm**. To
+renew, the owner submits a new reference from `/billing`. Early renewals add
+one calendar month after the current access end. Use **Reject** with a reason
+if the owner needs to correct a submission.
+
+**Suspend workspace** pauses scheduling and public booking immediately
+for new requests. The business owner can still sign in to billing. Restoring
+the workspace resumes scheduling if its paid period or trial is still valid.
+
+#### Rollout for existing businesses
+
+Businesses present before the revision keep their access and are marked
+**Rollout access**. Review them from Platform Admin and confirm a payment or
+grant a fixed trial to move each one onto a subscription with an end date.
+New registrations enter the pending billing flow immediately. The migration
+preserves workspace IDs, booking links, and existing scheduling records.
+
+#### Verify on a disposable database
+
+Create an empty PostgreSQL database for this check. Set both variables to
+its connection URL and supply a test secret, then run the targeted suite.
+The billing acceptance check refuses a database with existing public tables.
+
+```powershell
+$env:DATABASE_URL = '<empty local PostgreSQL database URL>'
+$env:SAAS_TEST_DATABASE_URL = $env:DATABASE_URL
+$env:SECRET_KEY = '<test secret>'
+python -B -m pytest -q tests/test_saas_subscriptions.py tests/test_auth.py tests/test_client.py tests/test_booking.py
+```
+
+### Upgrade an existing single-business database
+
+Fresh databases provision a schema automatically for each signup. To keep
+existing data, stop the old app and back up the database, then run the following
+against a database that contains the original single business. Use the email
+of its existing owner and list each staff login that should retain access.
+The database role must be able to move the original tables.
+
+```powershell
+python -m app.migrate_legacy_workspace --owner-email owner@example.com --business-name "Example Salon" --staff-email staff@example.com
+```
+
+The command moves the existing scheduling tables and their records into one
+workspace in a transaction. It preserves record IDs and prints the new booking
+path. For existing databases that already contain more than one business in
+the same tables, establish record ownership before migrating.
 
 ## API Surface (Phases 1–3)
 
@@ -199,9 +294,8 @@ pytest tests/test_booking.py -v
 
 ## Known Gaps / Deferred Work
 
-- **No "owner creates staff login" endpoint.** `StaffCreate` requires a
-  `user_id`, but there's no API to create that staff `User` account —
-  currently done via a throwaway script (see `create_staff2.py`-style pattern).
+- **No staff invitation endpoint.** The owner can create a staff profile without
+  a login. The API has no self-service way to add an existing account to a workspace.
 - **No appointment listing endpoints** (by date / staff / client) — only
   create and status-update exist so far.
 - **Double-booking check has a small race-condition window** — two
@@ -212,9 +306,9 @@ pytest tests/test_booking.py -v
   to `model_config = ConfigDict(...)` across schema files.
 - **`declarative_base()` deprecation warning** — should import from
   `sqlalchemy.orm` instead of the legacy path.
-- **Tables are created via `Base.metadata.create_all()`** in `main.py` —
-  noted in the code as a placeholder; Alembic migrations are the intended
-  long-term approach.
+- **Schema changes for existing tenants require migrations.** Provisioning creates
+  new schemas from the models. Future changes to scheduling tables must also
+  be applied to each existing workspace.
 
 ## Roadmap
 

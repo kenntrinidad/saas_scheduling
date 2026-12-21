@@ -1,0 +1,67 @@
+"""Grant platform administrator access to an existing, active account."""
+
+import argparse
+from getpass import getpass
+
+from pydantic import EmailStr, TypeAdapter, ValidationError
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.database import engine
+from app.core.platform_migrations import initialize_platform
+from app.core.security import hash_password
+from app.crud.user import get_user_by_email
+from app.models.subscription import PlatformAdmin
+from app.models.user import User
+from app.schemas.user import OwnerRegistration
+
+
+def grant_admin(email: str, new_password: str | None = None) -> bool:
+    with Session(engine) as db, db.begin():
+        user = get_user_by_email(db, email)
+        if new_password is not None:
+            if user is not None:
+                raise ValueError("Account already exists. Grant access without --create-account.")
+            user = User(email=email, hashed_password=hash_password(new_password))
+            db.add(user)
+            db.flush()
+        if user is None or not user.is_active:
+            raise ValueError("No active account matches that email")
+        result = db.execute(insert(PlatformAdmin.__table__).values(user_id=user.id).on_conflict_do_nothing())
+        return result.rowcount == 1
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--email", required=True)
+    parser.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
+    args = parser.parse_args()
+    try:
+        email = TypeAdapter(EmailStr).validate_python(args.email)
+    except ValidationError:
+        parser.error("--email must be a valid email address")
+
+    password = None
+    if args.create_account:
+        password = getpass("New account password: ")
+        if password != getpass("Repeat the password: "):
+            parser.error("Passwords do not match")
+        try:
+            OwnerRegistration(email=email, password=password)
+        except ValidationError:
+            parser.error("Password must be at least 8 characters and no more than 72 bytes")
+
+    with engine.begin() as connection:
+        initialize_platform(connection)
+    try:
+        granted = grant_admin(email, password)
+    except ValueError as error:
+        parser.exit(1, f"{error}\n")
+    except IntegrityError:
+        parser.exit(1, "The account could not be created. Check that the email is available.\n")
+    print("Platform administrator access granted." if granted else "Account already has platform administrator access.")
+
+
+if __name__ == "__main__":
+    main()

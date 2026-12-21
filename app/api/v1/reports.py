@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from datetime import date
 from decimal import Decimal
-from app.api.deps import get_db, get_current_owner
+from app.api.deps import get_workspace_db, get_current_owner
 from app.crud import payment as payment_crud
 from pydantic import BaseModel
 
@@ -21,7 +21,7 @@ class SalesReportOut(BaseModel):
 def sales_report(
     start_date: date,
     end_date: date,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
     payments = payment_crud.get_sales_between(db, start_date, end_date)
