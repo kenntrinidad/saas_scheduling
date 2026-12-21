@@ -99,14 +99,10 @@ def test_platform_billing_lifecycle(monkeypatch):
                     id VARCHAR(36) PRIMARY KEY,
                     username VARCHAR(36) UNIQUE NOT NULL,
                     email VARCHAR UNIQUE NOT NULL,
-                    full_name VARCHAR,
                     password_hash VARCHAR NOT NULL,
                     role VARCHAR NOT NULL,
                     status VARCHAR NOT NULL,
-                    must_change_password BOOLEAN NOT NULL,
-                    is_active BOOLEAN,
-                    is_owner BOOLEAN,
-                    created_at TIMESTAMPTZ DEFAULT now()
+                    must_change_password BOOLEAN NOT NULL
                 )
             """))
         create_shared_tables(connection)
@@ -114,15 +110,34 @@ def test_platform_billing_lifecycle(monkeypatch):
         connection.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))
         Base.metadata.create_all(connection, tables=workspace_tables(), checkfirst=False)
     with Session(engine) as db, db.begin():
-        legacy_account = User(email="existing@example.com", hashed_password=password_hash, is_owner=True)
-        db.add(legacy_account)
-        db.flush()
-        legacy = Tenant(name="Existing", slug="existing-link", schema_name="tenant_existing_check", owner_id=legacy_account.id)
+        if text_user_ids:
+            legacy_user_id = "legacy-active-user"
+            db.execute(text("""
+                INSERT INTO public.users (id, username, email, password_hash, role, status, must_change_password)
+                VALUES
+                    (:id, 'existing', 'existing@example.com', :hash, 'owner', 'active', false),
+                    ('legacy-disabled-user', 'disabled', 'disabled@example.com', :hash, 'owner', 'suspended', false)
+            """), {"id": legacy_user_id, "hash": password_hash})
+        else:
+            legacy_account = User(email="existing@example.com", hashed_password=password_hash, is_owner=True)
+            db.add(legacy_account)
+            db.flush()
+            legacy_user_id = legacy_account.id
+        legacy = Tenant(name="Existing", slug="existing-link", schema_name="tenant_existing_check", owner_id=legacy_user_id)
         db.add(legacy)
         db.flush()
-        db.add(TenantMembership(user_id=legacy_account.id, tenant_id=legacy.id))
+        db.add(TenantMembership(user_id=legacy_user_id, tenant_id=legacy.id))
     with Session(engine.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))) as db, db.begin():
         db.add(Client(full_name="Existing client"))
+
+    if text_user_ids:
+        from app.core.platform_migrations import init_platform_billing, revisions
+
+        # Match the deployed failure where billing tables exist but account fields do not.
+        with engine.begin() as connection:
+            revisions.create(connection)
+            init_platform_billing(connection)
+            connection.execute(revisions.insert().values(revision="0001_platform_subscriptions"))
 
     from app.main import app
     from app.core.platform_migrations import initialize_platform
@@ -135,7 +150,12 @@ def test_platform_billing_lifecycle(monkeypatch):
     assert me["is_platform_admin"] and me["workspace"] is None
     assert isinstance(me["id"], str if text_user_ids else int)
     legacy_token = login(app, "existing@example.com")
-    assert call(app, "GET", "/auth/me", 200, token=legacy_token)["workspace_access"]["state"] == "legacy"
+    legacy_session = call(app, "GET", "/auth/me", 200, token=legacy_token)
+    assert legacy_session["workspace_access"]["state"] == "legacy"
+    assert legacy_session["is_active"] and legacy_session["is_owner"]
+    if text_user_ids:
+        assert legacy_session["id"] == legacy_user_id
+        call(app, "POST", "/auth/login", 401, form=True, body={"username": "disabled@example.com", "password": PASSWORD})
     assert call(app, "GET", "/clients/1", 200, token=legacy_token)["full_name"] == "Existing client"
     call(app, "GET", "/public/existing-link/booking", 200)
 

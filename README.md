@@ -204,8 +204,8 @@ Set the following in the backend `.env` before you accept customer payments.
 | `SAAS_PAYMENT_INSTRUCTIONS` | Instructions for paying and finding the transaction reference. |
 | `SAAS_SUPPORT_EMAIL` | The support address shown to business owners on the billing page. |
 
-The API applies the `0001_platform_subscriptions` revision to the shared
-PostgreSQL schema on startup. Back up the database before upgrading. The
+The API applies the shared PostgreSQL migrations on startup. Back up the
+database before upgrading. The
 configured database role needs permission to create the shared tables as
 well as workspace schemas. Restart after changing the plan configuration.
 Existing payment submissions retain the price and currency quoted when they
@@ -213,6 +213,9 @@ were submitted.
 
 On older deployments with text user IDs, the app uses the existing ID type for
 new account references. The subscription migration preserves those IDs.
+The `0002_legacy_account_fields` migration adds missing account fields and
+keeps legacy users active only when their existing status is `active`.
+Accounts with no recorded status require explicit activation.
 
 Grant Platform Admin access to a trusted, existing active account from the
 backend environment. Public registration only grants business owner access.

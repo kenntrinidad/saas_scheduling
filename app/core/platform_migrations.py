@@ -1,6 +1,6 @@
 """Versioned updates for the shared platform schema."""
 
-from sqlalchemy import Column, MetaData, String, Table, insert, literal, select, text
+from sqlalchemy import Column, MetaData, String, Table, insert, inspect, literal, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -30,15 +30,56 @@ def init_platform_billing(connection: Connection) -> None:
     ))
 
 
+def add_legacy_account_fields(connection: Connection) -> None:
+    columns = {column["name"] for column in inspect(connection).get_columns("users", schema="public")}
+    if "is_active" not in columns:
+        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN is_active BOOLEAN")
+        # Accounts with an unknown legacy status require explicit activation.
+        if "status" in columns:
+            connection.exec_driver_sql(
+                "UPDATE public.users SET is_active = COALESCE(lower(btrim(status::text)) = 'active', false)"
+            )
+        else:
+            connection.exec_driver_sql("UPDATE public.users SET is_active = false")
+        connection.exec_driver_sql(
+            "ALTER TABLE public.users ALTER COLUMN is_active SET DEFAULT true, ALTER COLUMN is_active SET NOT NULL"
+        )
+
+    if "is_owner" not in columns:
+        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN is_owner BOOLEAN")
+        connection.exec_driver_sql("""
+            UPDATE public.users AS account SET is_owner = EXISTS (
+                SELECT 1 FROM public.tenants AS tenant WHERE tenant.owner_id = account.id
+            )
+        """)
+        if "role" in columns:
+            connection.exec_driver_sql("""
+                UPDATE public.users SET is_owner = true
+                WHERE lower(btrim(role::text)) IN ('owner', 'business_owner')
+            """)
+        connection.exec_driver_sql(
+            "ALTER TABLE public.users ALTER COLUMN is_owner SET DEFAULT false, ALTER COLUMN is_owner SET NOT NULL"
+        )
+
+    if "full_name" not in columns:
+        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN full_name VARCHAR")
+    if "created_at" not in columns:
+        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN created_at TIMESTAMPTZ")
+        connection.exec_driver_sql("ALTER TABLE public.users ALTER COLUMN created_at SET DEFAULT now()")
+
+
 def initialize_platform(connection: Connection) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(845773112)"))
     create_shared_tables(connection)
     revisions.create(connection, checkfirst=True)
 
-    revision = "0001_platform_subscriptions"
-    if connection.scalar(select(revisions.c.revision).where(revisions.c.revision == revision)) is None:
-        init_platform_billing(connection)
-        connection.execute(revisions.insert().values(revision=revision))
+    for revision, apply in (
+        ("0001_platform_subscriptions", init_platform_billing),
+        ("0002_legacy_account_fields", add_legacy_account_fields),
+    ):
+        if connection.scalar(select(revisions.c.revision).where(revisions.c.revision == revision)) is None:
+            apply(connection)
+            connection.execute(revisions.insert().values(revision=revision))
 
     if settings.SAAS_MONTHLY_AMOUNT is not None:
         values = {
