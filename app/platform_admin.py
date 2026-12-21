@@ -4,13 +4,15 @@ import argparse
 from getpass import getpass
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
+from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import engine
 from app.core.platform_migrations import initialize_platform
 from app.core.security import hash_password
+from app.core.user_layout import match_existing_user_layout
 from app.crud.user import get_user_by_email
 from app.models.subscription import PlatformAdmin
 from app.models.user import User
@@ -36,6 +38,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email", required=True)
     parser.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
+    parser.add_argument("--existing-schema", action="store_true", help="Use a migrated database without running migrations or updating the billing plan")
     args = parser.parse_args()
     try:
         email = TypeAdapter(EmailStr).validate_python(args.email)
@@ -52,14 +55,27 @@ def main() -> None:
         except ValidationError:
             parser.error("Password must be at least 8 characters and no more than 72 bytes")
 
-    with engine.begin() as connection:
-        initialize_platform(connection)
     try:
+        with engine.begin() as connection:
+            if args.existing_schema:
+                inspector = inspect(connection)
+                if not inspector.has_table("platform_admins", schema="public") or not inspector.has_table("users", schema="public"):
+                    raise ValueError("Apply the scheduler's database migrations before creating a platform admin.")
+                columns = {column["name"] for column in inspector.get_columns("users", schema="public")}
+                if not {"is_active", "is_owner"} <= columns:
+                    raise ValueError("Deploy the legacy account fields migration before creating a platform admin.")
+                match_existing_user_layout(connection)
+            else:
+                initialize_platform(connection)
         granted = grant_admin(email, password)
     except ValueError as error:
         parser.exit(1, f"{error}\n")
     except IntegrityError:
         parser.exit(1, "The account could not be created. Check that the email is available.\n")
+    except SQLAlchemyError as error:
+        sqlstate = getattr(getattr(error, "orig", None), "pgcode", None)
+        code = f", PostgreSQL {sqlstate}" if sqlstate else ""
+        parser.exit(1, f"Database operation failed ({type(error).__name__}{code}). Check the database connection and permissions.\n")
     print("Platform administrator access granted." if granted else "Account already has platform administrator access.")
 
 
