@@ -10,20 +10,29 @@ Creates a standalone Platform Admin in the scheduler's deployed PostgreSQL datab
 
 .EXAMPLE
 .\scripts\new-platform-admin.ps1 -Email owner@example.com -ConnectionParts
+
+.EXAMPLE
+.\scripts\new-platform-admin.ps1 -CheckConnection -ConnectionParts
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [ValidateNotNullOrEmpty()]
     [string]$Email,
 
     [switch]$GrantExisting,
 
-    [switch]$ConnectionParts
+    [switch]$ConnectionParts,
+
+    [switch]$CheckConnection
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $CheckConnection -and [string]::IsNullOrWhiteSpace($Email)) {
+    throw 'Supply -Email to create or grant access to an admin account.'
+}
+if ($CheckConnection -and $GrantExisting) {
+    throw 'Use -CheckConnection by itself or with -ConnectionParts.'
+}
 
 function Test-RenderHost([string]$HostName) {
     return [uri]::CheckHostName($HostName) -eq [UriHostNameType]::Dns -and
@@ -71,21 +80,29 @@ if ($connectionUri.AbsolutePath.Length -lt 2 -or $connectionUri.UserInfo -notmat
 
 $originalUrl = [Environment]::GetEnvironmentVariable('DATABASE_URL', 'Process')
 $originalSslMode = [Environment]::GetEnvironmentVariable('PGSSLMODE', 'Process')
-$appArguments = @('-B', '-m', 'app.platform_admin', '--email', $Email, '--existing-schema')
-if (-not $GrantExisting) {
-    $appArguments += '--create-account'
+$originalConnectTimeout = [Environment]::GetEnvironmentVariable('PGCONNECT_TIMEOUT', 'Process')
+$appArguments = @('-B', '-m', 'app.platform_admin', '--existing-schema')
+if ($CheckConnection) {
+    $appArguments += '--check-connection'
+} else {
+    $appArguments += @('--email', $Email)
+    if (-not $GrantExisting) {
+        $appArguments += '--create-account'
+    }
 }
 
 Push-Location -LiteralPath $repoRoot
 try {
     $env:DATABASE_URL = $dbUrl
     $env:PGSSLMODE = 'require'
+    $env:PGCONNECT_TIMEOUT = '10'
     Write-Host "Target database: $($connectionUri.Host)$($connectionUri.AbsolutePath)"
     & python @appArguments
     $result = $LASTEXITCODE
 } finally {
     [Environment]::SetEnvironmentVariable('DATABASE_URL', $originalUrl, 'Process')
     [Environment]::SetEnvironmentVariable('PGSSLMODE', $originalSslMode, 'Process')
+    [Environment]::SetEnvironmentVariable('PGCONNECT_TIMEOUT', $originalConnectTimeout, 'Process')
     Pop-Location
 }
 if ($result -ne 0) {

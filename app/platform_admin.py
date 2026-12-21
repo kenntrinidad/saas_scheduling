@@ -6,7 +6,7 @@ from getpass import getpass
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import engine
@@ -56,44 +56,85 @@ def integrity_failure_message(error: IntegrityError) -> str:
     return f"{cause}. No account or admin grant was committed."
 
 
+def connection_failure_message(error: OperationalError) -> str:
+    # Classify the driver's error without printing connection strings or raw messages.
+    message = str(error.orig).casefold()
+    sqlstate = getattr(error.orig, "pgcode", None)
+    if sqlstate == "28P01" or any(fragment in message for fragment in (
+        "authentication failed", "not permitted to log in", "no password supplied",
+    )) or (
+        "role " in message and "does not exist" in message
+    ):
+        return (
+            "PostgreSQL rejected the database login. Copy the current External Database URL "
+            "from Render, or use its matching database username and password."
+        )
+    if sqlstate == "3D000" or ("database " in message and "does not exist" in message):
+        return "PostgreSQL could not find the database. Check the database name and external hostname in Render."
+    if "no pg_hba.conf entry" in message or "not allowed to connect" in message:
+        return "PostgreSQL denied the connection. Check external access and the IP allow list in Render."
+    if any(fragment in message for fragment in ("ssl", "tls", "sni", "certificate")):
+        return "The TLS connection failed. Use the complete external hostname shown in Render and keep TLS enabled."
+    if any(fragment in message for fragment in ("could not translate host name", "getaddrinfo", "name or service not known")):
+        return "PostgreSQL could not resolve the hostname. Copy the external hostname from Render."
+    if any(fragment in message for fragment in ("timeout", "timed out", "connection refused", "network is unreachable")):
+        return "PostgreSQL did not accept a connection. Check that the Render database is available and allows your current IP."
+    if "too many connections" in message or "remaining connection slots" in message:
+        return "PostgreSQL reached its connection limit. Retry when database connections are available."
+    return "PostgreSQL connection failed. Check the Render database's status, external access, and current credentials."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--email", required=True)
-    parser.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
+    parser.add_argument("--email")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
+    mode.add_argument("--check-connection", action="store_true", help="Check the deployed database without making changes")
     parser.add_argument("--existing-schema", action="store_true", help="Use a migrated database without running migrations or updating the billing plan")
     args = parser.parse_args()
-    try:
-        email = TypeAdapter(EmailStr).validate_python(args.email)
-    except ValidationError:
-        parser.error("--email must be a valid email address")
-
-    password = None
-    if args.create_account:
-        password = getpass("New account password: ")
-        if password != getpass("Repeat the password: "):
-            parser.error("Passwords do not match")
+    email = None
+    if not args.check_connection:
         try:
-            OwnerRegistration(email=email, password=password)
+            email = TypeAdapter(EmailStr).validate_python(args.email)
         except ValidationError:
-            parser.error("Password must be at least 8 characters and no more than 72 bytes")
+            parser.error("--email must be a valid email address")
 
     try:
-        with engine.begin() as connection:
-            if args.existing_schema:
+        if args.existing_schema or args.check_connection:
+            with engine.connect() as connection:
                 inspector = inspect(connection)
                 if not inspector.has_table("platform_admins", schema="public") or not inspector.has_table("users", schema="public"):
-                    raise ValueError("Apply the scheduler's database migrations before creating a platform admin.")
+                    raise ValueError("Connected, but the scheduler's database tables are missing. Apply the deployment migrations first.")
                 columns = {column["name"] for column in inspector.get_columns("users", schema="public")}
                 if not {"is_active", "is_owner"} <= columns:
-                    raise ValueError("Deploy the legacy account fields migration before creating a platform admin.")
-                match_existing_user_layout(connection)
-            else:
+                    raise ValueError("Connected, but the legacy account fields migration is missing. Deploy it first.")
+                if not args.check_connection:
+                    match_existing_user_layout(connection)
+            print("Database connection verified.", flush=True)
+            if args.check_connection:
+                return
+
+        password = None
+        if args.create_account:
+            password = getpass("New account password: ")
+            if password != getpass("Repeat the password: "):
+                parser.error("Passwords do not match")
+            try:
+                OwnerRegistration(email=email, password=password)
+            except ValidationError:
+                parser.error("Password must be at least 8 characters and no more than 72 bytes")
+
+        if not args.existing_schema:
+            with engine.begin() as connection:
                 initialize_platform(connection)
+
         granted = grant_admin(email, password)
     except ValueError as error:
         parser.exit(1, f"{error}\n")
     except IntegrityError as error:
         parser.exit(1, f"{integrity_failure_message(error)}\n")
+    except OperationalError as error:
+        parser.exit(1, f"{connection_failure_message(error)}\n")
     except SQLAlchemyError as error:
         sqlstate = getattr(getattr(error, "orig", None), "pgcode", None)
         code = f", PostgreSQL {sqlstate}" if sqlstate else ""
