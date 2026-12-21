@@ -44,11 +44,12 @@ try {
     $env:PGSSLMODE = 'require'
     Write-Host "Target database: $($connectionUri.Host)$($connectionUri.AbsolutePath)"
     & python @appArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Platform Admin setup did not complete. See the message above.'
-    }
+    $result = $LASTEXITCODE
 } finally {
     [Environment]::SetEnvironmentVariable('DATABASE_URL', $originalUrl, 'Process')
     [Environment]::SetEnvironmentVariable('PGSSLMODE', $originalSslMode, 'Process')
     Pop-Location
+}
+if ($result -ne 0) {
+    exit $result
 }

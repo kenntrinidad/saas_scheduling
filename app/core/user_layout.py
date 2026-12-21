@@ -1,5 +1,6 @@
 """Keep shared account references compatible with existing PostgreSQL databases."""
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import Column, ColumnDefault, Integer, String, inspect
@@ -16,6 +17,17 @@ def _text_id(max_length: int | None) -> str:
     if max_length < 16:
         raise RuntimeError("The legacy account key column is too short for generated identifiers")
     return value.hex[:max_length]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _needs_insert_value(column: dict | None) -> bool:
+    return bool(
+        column and not column["nullable"] and column["default"] is None
+        and not column.get("identity") and not column.get("computed")
+    )
 
 
 def match_existing_user_layout(connection: Connection) -> None:
@@ -41,18 +53,21 @@ def match_existing_user_layout(connection: Connection) -> None:
     if "hashed_password" not in columns and "password_hash" in columns:
         user_table.c.hashed_password.name = "password_hash"
 
-    # Older account tables may require a username even though sign-in uses email.
-    # These columns are needed for INSERT defaults, so they need no ORM properties.
+    # Some older tables filled required values in the ORM and have no SQL defaults.
+    if _needs_insert_value(columns.get("created_at")):
+        user_table.c.created_at.server_default = None
+        user_table.c.created_at.default = ColumnDefault(_utc_now)
+
+    # These legacy columns only need Core defaults, so they need no ORM properties.
     defaults = {
         "username": lambda: _text_id(getattr(columns["username"]["type"], "length", None)),
         "role": "user",
         "status": "active",
         "must_change_password": False,
+        "updated_at": _utc_now,
     }
     for name, default in defaults.items():
         column = columns.get(name)
-        if (
-            column and not column["nullable"] and column["default"] is None
-            and not column.get("identity") and not column.get("computed") and name not in user_table.c
-        ):
-            user_table.append_column(Column(name, column["type"], default=default))
+        if _needs_insert_value(column) and name not in user_table.c:
+            onupdate = _utc_now if name == "updated_at" else None
+            user_table.append_column(Column(name, column["type"], default=default, onupdate=onupdate))

@@ -92,9 +92,13 @@ def test_platform_billing_lifecycle(monkeypatch):
 
     # Build a workspace from the version before billing was introduced.
     text_user_ids = os.getenv("SAAS_TEST_TEXT_USER_IDS") == "1"
+    required_timestamps = text_user_ids and os.getenv("SAAS_TEST_STRICT_USER_TIMESTAMPS") == "1"
+    timestamp_columns = ", created_at, updated_at" if required_timestamps else ""
+    timestamp_values = ", now(), now()" if required_timestamps else ""
+    timestamp_ddl = ", created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL" if required_timestamps else ""
     with engine.begin() as connection:
         if text_user_ids:
-            connection.execute(text("""
+            connection.execute(text(f"""
                 CREATE TABLE public.users (
                     id VARCHAR(36) PRIMARY KEY,
                     username VARCHAR(36) UNIQUE NOT NULL,
@@ -102,7 +106,7 @@ def test_platform_billing_lifecycle(monkeypatch):
                     password_hash VARCHAR NOT NULL,
                     role VARCHAR NOT NULL,
                     status VARCHAR NOT NULL,
-                    must_change_password BOOLEAN NOT NULL
+                    must_change_password BOOLEAN NOT NULL {timestamp_ddl}
                 )
             """))
         create_shared_tables(connection)
@@ -112,11 +116,11 @@ def test_platform_billing_lifecycle(monkeypatch):
     with Session(engine) as db, db.begin():
         if text_user_ids:
             legacy_user_id = "legacy-active-user"
-            db.execute(text("""
-                INSERT INTO public.users (id, username, email, password_hash, role, status, must_change_password)
+            db.execute(text(f"""
+                INSERT INTO public.users (id, username, email, password_hash, role, status, must_change_password {timestamp_columns})
                 VALUES
-                    (:id, 'existing', 'existing@example.com', :hash, 'owner', 'active', false),
-                    ('legacy-disabled-user', 'disabled', 'disabled@example.com', :hash, 'owner', 'suspended', false)
+                    (:id, 'existing', 'existing@example.com', :hash, 'owner', 'active', false {timestamp_values}),
+                    ('legacy-disabled-user', 'disabled', 'disabled@example.com', :hash, 'owner', 'suspended', false {timestamp_values})
             """), {"id": legacy_user_id, "hash": password_hash})
         else:
             legacy_account = User(email="existing@example.com", hashed_password=password_hash, is_owner=True)
@@ -149,6 +153,11 @@ def test_platform_billing_lifecycle(monkeypatch):
     me = call(app, "GET", "/auth/me", 200, token=admin)
     assert me["is_platform_admin"] and me["workspace"] is None
     assert isinstance(me["id"], str if text_user_ids else int)
+    if required_timestamps:
+        with Session(engine) as db:
+            created, updated = db.execute(text("SELECT created_at, updated_at FROM public.users WHERE id = :id"),
+                                         {"id": me["id"]}).one()
+        assert created is not None and updated >= created
     legacy_token = login(app, "existing@example.com")
     legacy_session = call(app, "GET", "/auth/me", 200, token=legacy_token)
     assert legacy_session["workspace_access"]["state"] == "legacy"

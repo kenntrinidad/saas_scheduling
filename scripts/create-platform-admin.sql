@@ -87,7 +87,7 @@ BEGIN
         SELECT column_name, character_maximum_length
         FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'users'
-            AND column_name IN ('username', 'role', 'status', 'must_change_password')
+            AND column_name IN ('username', 'role', 'status', 'must_change_password', 'created_at', 'updated_at')
             AND is_nullable = 'NO' AND column_default IS NULL AND is_generated = 'NEVER'
     LOOP
         insert_columns := insert_columns || format(', %I', required_column.column_name);
@@ -101,6 +101,8 @@ BEGIN
             WHEN 'role' THEN insert_values := insert_values || ', ''user''';
             WHEN 'status' THEN insert_values := insert_values || ', ''active''';
             WHEN 'must_change_password' THEN insert_values := insert_values || ', false';
+            WHEN 'created_at' THEN insert_values := insert_values || ', now()';
+            WHEN 'updated_at' THEN insert_values := insert_values || ', now()';
         END CASE;
     END LOOP;
 

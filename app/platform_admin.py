@@ -34,6 +34,28 @@ def grant_admin(email: str, new_password: str | None = None) -> bool:
         return result.rowcount == 1
 
 
+def integrity_failure_message(error: IntegrityError) -> str:
+    original = error.orig
+    diag = getattr(original, "diag", None)
+    sqlstate = getattr(original, "pgcode", None)
+    details = ", ".join(
+        f"{name.replace('_name', '')}={value}"
+        for name in ("table_name", "column_name", "constraint_name")
+        if (value := getattr(diag, name, None))
+    )
+    cause = {
+        "23502": "A required database column was not filled in",
+        "23503": "A database reference check failed",
+        "23505": "A database uniqueness check failed",
+        "23514": "A database check constraint failed",
+    }.get(sqlstate, "A database integrity check failed")
+    if sqlstate:
+        cause += f" (PostgreSQL {sqlstate})"
+    if details:
+        cause += f". {details}"
+    return f"{cause}. No account or admin grant was committed."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email", required=True)
@@ -70,8 +92,8 @@ def main() -> None:
         granted = grant_admin(email, password)
     except ValueError as error:
         parser.exit(1, f"{error}\n")
-    except IntegrityError:
-        parser.exit(1, "The account could not be created. Check that the email is available.\n")
+    except IntegrityError as error:
+        parser.exit(1, f"{integrity_failure_message(error)}\n")
     except SQLAlchemyError as error:
         sqlstate = getattr(getattr(error, "orig", None), "pgcode", None)
         code = f", PostgreSQL {sqlstate}" if sqlstate else ""
