@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from app.models.user import UserId
 
 
 class AccessOut(BaseModel):
@@ -81,7 +82,7 @@ class AdminWorkspacesOut(BaseModel):
 class AuditOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    actor_id: int
+    actor_id: UserId
     action: str
     reason: str
     changes: dict

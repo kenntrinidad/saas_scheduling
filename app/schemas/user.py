@@ -2,6 +2,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 from typing import Annotated
 from typing import Optional
 from datetime import datetime
+from app.models.user import UserId
 from app.schemas.subscription import AccessOut
 
 class UserBase(BaseModel):
@@ -31,7 +32,7 @@ class PasswordResetRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 class UserOut(UserBase):
-    id: int                          # ← change from str to int
+    id: UserId
     is_active: bool
     is_owner: bool
     created_at: datetime | None = None

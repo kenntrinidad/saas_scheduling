@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema
 
 from app.core.database import Base
+from app.core.user_layout import match_existing_user_layout
 from app.models.subscription import SaasSubscription
 from app.models.tenant import Tenant, TenantMembership
 from app.models.user import User
@@ -14,6 +15,7 @@ def workspace_tables():
 
 
 def create_shared_tables(connection):
+    match_existing_user_layout(connection)
     for model in (User, Tenant, TenantMembership):
         model.__table__.create(connection, checkfirst=True)
 

@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from datetime import datetime
+from app.models.user import UserId
 
 
 class StaffBase(BaseModel):
@@ -11,7 +12,7 @@ class StaffBase(BaseModel):
 
 
 class StaffCreate(StaffBase):
-    user_id: Optional[int] = None          # ← changed to optional
+    user_id: UserId | None = None
 
 
 class StaffUpdate(BaseModel):
@@ -20,12 +21,12 @@ class StaffUpdate(BaseModel):
     email: Optional[EmailStr] = None
     social_media_link: Optional[str] = None
     is_active: Optional[bool] = None
-    user_id: Optional[int] = None
+    user_id: UserId | None = None
 
 
 class StaffOut(StaffBase):
     id: int
-    user_id: Optional[int] = None          # ← changed to optional
+    user_id: UserId | None = None
     is_active: bool
     created_at: datetime
 

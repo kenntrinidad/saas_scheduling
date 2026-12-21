@@ -9,7 +9,7 @@ from decimal import Decimal
 from urllib.parse import urlencode
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema
@@ -91,7 +91,24 @@ def test_platform_billing_lifecycle(monkeypatch):
     password_hash = hash_password(PASSWORD)
 
     # Build a workspace from the version before billing was introduced.
+    text_user_ids = os.getenv("SAAS_TEST_TEXT_USER_IDS") == "1"
     with engine.begin() as connection:
+        if text_user_ids:
+            connection.execute(text("""
+                CREATE TABLE public.users (
+                    id VARCHAR(36) PRIMARY KEY,
+                    username VARCHAR(36) UNIQUE NOT NULL,
+                    email VARCHAR UNIQUE NOT NULL,
+                    full_name VARCHAR,
+                    password_hash VARCHAR NOT NULL,
+                    role VARCHAR NOT NULL,
+                    status VARCHAR NOT NULL,
+                    must_change_password BOOLEAN NOT NULL,
+                    is_active BOOLEAN,
+                    is_owner BOOLEAN,
+                    created_at TIMESTAMPTZ DEFAULT now()
+                )
+            """))
         create_shared_tables(connection)
         connection.execute(CreateSchema("tenant_existing_check"))
         connection.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))
@@ -116,6 +133,7 @@ def test_platform_billing_lifecycle(monkeypatch):
     admin = login(app, "admin@example.com")
     me = call(app, "GET", "/auth/me", 200, token=admin)
     assert me["is_platform_admin"] and me["workspace"] is None
+    assert isinstance(me["id"], str if text_user_ids else int)
     legacy_token = login(app, "existing@example.com")
     assert call(app, "GET", "/auth/me", 200, token=legacy_token)["workspace_access"]["state"] == "legacy"
     assert call(app, "GET", "/clients/1", 200, token=legacy_token)["full_name"] == "Existing client"
@@ -166,6 +184,9 @@ def test_platform_billing_lifecycle(monkeypatch):
         "full_name": "Booking for First", "phone": "1234", "preferred_time": "2030-01-01T09:00:00+08:00",
     })
     call(app, "GET", "/clients", 200, token=staff)
+    staff = call(app, "GET", "/auth/me", 200, token=staff)
+    profile = call(app, "POST", "/staff", 201, token=owner, body={"full_name": "Same workspace", "user_id": str(staff["id"])})
+    assert profile["user_id"] == staff["id"]
     call(app, "GET", "/clients", 403, token=other)
     assert call(app, "GET", "/payments", 200, token=owner) == []
 

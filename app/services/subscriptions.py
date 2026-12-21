@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.subscription import PlatformAudit, SaasPayment, SaasPlan, SaasSubscription
 from app.models.tenant import Tenant
+from app.models.user import UserId
 from app.schemas.subscription import AccessOut
 
 
@@ -60,7 +61,7 @@ def lock_subscription(db: Session, tenant_id: int) -> tuple[Tenant, SaasSubscrip
     return tenant, subscription
 
 
-def submit_payment(db: Session, tenant_id: int, user_id: int, reference: str) -> SaasPayment:
+def submit_payment(db: Session, tenant_id: int, user_id: UserId, reference: str) -> SaasPayment:
     _, subscription = lock_subscription(db, tenant_id)
     plan = db.get(SaasPlan, subscription.plan_id)
     if plan is None or plan.monthly_amount is None or not plan.payment_instructions.strip():
@@ -89,7 +90,7 @@ def _payment_for_review(db: Session, tenant_id: int, payment_id: int) -> SaasPay
     return payment
 
 
-def _audit(db: Session, actor_id: int, tenant_id: int, action: str, reason: str, changes: dict) -> None:
+def _audit(db: Session, actor_id: UserId, tenant_id: int, action: str, reason: str, changes: dict) -> None:
     db.add(PlatformAudit(actor_id=actor_id, tenant_id=tenant_id, action=action, reason=reason, changes=changes))
 
 
@@ -107,7 +108,7 @@ def _next_month(start: datetime) -> datetime:
     return start.replace(year=year, month=month, day=min(start.day, monthrange(year, month)[1]))
 
 
-def confirm_payment(db: Session, tenant_id: int, payment_id: int, actor_id: int, paid_on: date) -> SaasPayment:
+def confirm_payment(db: Session, tenant_id: int, payment_id: int, actor_id: UserId, paid_on: date) -> SaasPayment:
     _, subscription = lock_subscription(db, tenant_id)
     payment = _payment_for_review(db, tenant_id, payment_id)
     if payment.state == "confirmed":
@@ -148,7 +149,7 @@ def confirm_payment(db: Session, tenant_id: int, payment_id: int, actor_id: int,
     return payment
 
 
-def reject_payment(db: Session, tenant_id: int, payment_id: int, actor_id: int, reason: str) -> SaasPayment:
+def reject_payment(db: Session, tenant_id: int, payment_id: int, actor_id: UserId, reason: str) -> SaasPayment:
     lock_subscription(db, tenant_id)
     payment = _payment_for_review(db, tenant_id, payment_id)
     if payment.state != "pending":
@@ -165,7 +166,7 @@ def reject_payment(db: Session, tenant_id: int, payment_id: int, actor_id: int, 
     return payment
 
 
-def grant_trial(db: Session, tenant_id: int, actor_id: int, period_end: datetime, reason: str) -> AccessOut:
+def grant_trial(db: Session, tenant_id: int, actor_id: UserId, period_end: datetime, reason: str) -> AccessOut:
     tenant, subscription = lock_subscription(db, tenant_id)
     now = datetime.now(timezone.utc)
     if period_end <= now:
@@ -184,7 +185,7 @@ def grant_trial(db: Session, tenant_id: int, actor_id: int, period_end: datetime
     return workspace_access(tenant, subscription)
 
 
-def change_workspace_state(db: Session, tenant_id: int, actor_id: int, suspended: bool, reason: str) -> AccessOut:
+def change_workspace_state(db: Session, tenant_id: int, actor_id: UserId, suspended: bool, reason: str) -> AccessOut:
     tenant, subscription = lock_subscription(db, tenant_id)
     before = tenant.status
     expected, updated = ("active", "suspended") if suspended else ("suspended", "active")

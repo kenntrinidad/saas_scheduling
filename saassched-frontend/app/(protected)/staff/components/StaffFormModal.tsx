@@ -39,7 +39,7 @@ export function StaffFormModal({ open, onClose, onSaved, member }: StaffFormModa
   if (!open) return null;
 
   const canSubmit =
-    fullName.trim().length > 0 && (isEdit || Number(userId) > 0) && !submitting;
+    fullName.trim().length > 0 && !submitting;
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -56,7 +56,7 @@ export function StaffFormModal({ open, onClose, onSaved, member }: StaffFormModa
       if (isEdit && member) {
         await staffApi.update(member.id, shared);
       } else {
-        await staffApi.create({ ...shared, user_id: Number(userId) });
+        await staffApi.create({ ...shared, user_id: userId.trim() || undefined });
       }
       onSaved();
       onClose();
@@ -100,19 +100,12 @@ export function StaffFormModal({ open, onClose, onSaved, member }: StaffFormModa
         <div className="px-4 py-4 space-y-4 sm:px-6">
           {!isEdit && (
             <>
-              <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-                This staff member needs a login already created via the invite
-                script before you can add their profile here — enter the
-                <span className="font-semibold"> user ID</span> that script
-                gave you.
-              </div>
-              <Field label="User ID">
+              <Field label="User ID (optional)">
                 <input
-                  type="number"
-                  min={1}
+                  type="text"
                   value={userId}
                   onChange={(e) => setUserId(e.target.value)}
-                  placeholder="e.g. 4"
+                  placeholder="Existing workspace account ID"
                   className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
                 />
               </Field>

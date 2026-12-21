@@ -17,7 +17,7 @@ type Workspace = {
 };
 
 type AuditEntry = {
-  actor_id: number;
+  actor_id: number | string;
   action: string;
   reason: string;
   created_at: string;

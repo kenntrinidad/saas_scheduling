@@ -5,7 +5,7 @@
 
 export interface StaffMember {
   id: number;
-  user_id: number;
+  user_id: number | string | null;
   full_name: string;
   contact?: string | null;
   email?: string | null;
@@ -15,7 +15,7 @@ export interface StaffMember {
 }
 
 export interface CreateStaffPayload {
-  user_id: number;
+  user_id?: number | string;
   full_name: string;
   contact?: string;
   email?: string;

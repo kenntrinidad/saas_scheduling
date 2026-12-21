@@ -211,6 +211,9 @@ well as workspace schemas. Restart after changing the plan configuration.
 Existing payment submissions retain the price and currency quoted when they
 were submitted.
 
+On older deployments with text user IDs, the app uses the existing ID type for
+new account references. The subscription migration preserves those IDs.
+
 Grant Platform Admin access to a trusted, existing active account from the
 backend environment. Public registration only grants business owner access.
 
