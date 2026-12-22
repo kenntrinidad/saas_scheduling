@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ApiError, apiFetch } from "@/lib/api";
-import type { Account } from "@/lib/subscriptions";
+import { displayDate, type Account } from "@/lib/subscriptions";
 
 const AccountContext = createContext<Account | null>(null);
 export const useAccount = () => useContext(AccountContext);
@@ -95,5 +95,12 @@ export default function AuthGuard({
       <SignOut className="block text-sm underline" />
     </main>;
   }
-  return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>;
+  return <AccountContext.Provider value={account}>
+    {mode === "workspace" && account.is_owner && account.workspace_access?.state === "past_due" &&
+      <div role="status" className="bg-amber-100 px-4 py-3 text-center text-sm text-amber-950">
+        Payment is overdue. Pay before {displayDate(account.workspace_access.suspension_at)} to avoid suspension.{" "}
+        <Link href="/billing" className="font-semibold underline">Open billing</Link>
+      </div>}
+    {children}
+  </AccountContext.Provider>;
 }

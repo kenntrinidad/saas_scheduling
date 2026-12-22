@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
-from app.api.deps import get_db
-from app.core.workspaces import workspace_session
+from app.api.deps import get_db, workspace_write_session
 from app.models.tenant import Tenant
 from app.schemas.booking_request import BookingRequestCreate, BookingRequestOut
 from app.schemas.user import WorkspaceOut
@@ -29,6 +28,6 @@ def submit_booking_request(
     tenant: Tenant = Depends(get_public_tenant),
     db: Session = Depends(get_db),
 ):
-    with workspace_session(db, tenant) as workspace_db:
+    with workspace_write_session(db, tenant, public=True) as workspace_db:
         request = booking_request_crud.create_booking_request(workspace_db, payload)
         return BookingRequestOut.model_validate(request)

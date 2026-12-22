@@ -3,6 +3,13 @@ export type WorkspaceAccess = {
   state: string;
   reason: string | null;
   period_end: string | null;
+  suspension_at: string | null;
+  archive_at: string | null;
+  termination_at: string | null;
+  can_read: boolean;
+  can_export: boolean;
+  can_renew: boolean;
+  can_request_support: boolean;
 };
 
 export type Account = {
@@ -29,8 +36,26 @@ export const accessLabels: Record<string, string> = {
   legacy: "Rollout access",
   pending: "Awaiting subscription",
   trial: "Trial",
-  paid: "Paid",
+  paid: "Active",
   expired: "Expired",
+  past_due: "Past due",
+  suspended: "Suspended · Recoverable",
+  archived: "Archived",
+  terminated: "Terminated",
+};
+
+export type SupportRequest = {
+  id: number;
+  kind: "recovery" | "export";
+  status: "open" | "approved" | "completed" | "rejected";
+  created_at: string;
+};
+
+export type DeletionStatus = {
+  eligible_at: string;
+  completed_at: string | null;
+  hold_reason: string | null;
+  outcome: string;
 };
 
 export const paymentLabels: Record<SubscriptionPayment["state"], string> = {

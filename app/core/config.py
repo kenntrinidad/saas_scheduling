@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pydantic import EmailStr, Field, StringConstraints
+from pydantic import AnyHttpUrl, EmailStr, Field, StringConstraints, field_validator
 from pydantic_settings import BaseSettings
 from typing import Annotated
 
@@ -18,6 +18,24 @@ class Settings(BaseSettings):
     SAAS_CURRENCY: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] = "PHP"
     SAAS_PAYMENT_INSTRUCTIONS: str = ""
     SAAS_SUPPORT_EMAIL: EmailStr | None = None
+    SAAS_BILLING_URL: AnyHttpUrl | None = None
+    SAAS_REMINDER_DAYS: str = "1,4,7"
+    SAAS_SMTP_HOST: str | None = None
+    SAAS_SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SAAS_SMTP_FROM: EmailStr | None = None
+    SAAS_SMTP_USERNAME: str | None = None
+    SAAS_SMTP_PASSWORD: str | None = None
+    SAAS_DELETION_RETENTION_DAYS: int | None = Field(default=None, ge=0)
+
+    @field_validator("SAAS_REMINDER_DAYS")
+    @classmethod
+    def validate_reminder_days(cls, value: str) -> str:
+        if not value:
+            return value
+        days = sorted(set(map(int, value.split(","))))
+        if days[0] < 1 or days[-1] > 7:
+            raise ValueError("Reminder days must be between 1 and 7")
+        return ",".join(map(str, days))
 
     class Config:
         env_file = ".env"

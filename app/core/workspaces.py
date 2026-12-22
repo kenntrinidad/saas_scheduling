@@ -38,10 +38,10 @@ def provision_workspace(db: Session, owner: User, name: str) -> Tenant:
     return tenant
 
 
-def workspace_session(db: Session, tenant: Tenant) -> Session:
+def workspace_session(db: Session, tenant: Tenant, *, session_class: type[Session] = Session) -> Session:
     bind = db.get_bind().execution_options(schema_translate_map=workspace_schema_map(tenant.schema_name))
     # Release the shared connection before checking out a workspace connection.
     # Auth dependencies may still read their already-loaded user and tenant fields.
     db.expunge_all()
     db.rollback()
-    return Session(bind=bind)
+    return session_class(bind=bind)

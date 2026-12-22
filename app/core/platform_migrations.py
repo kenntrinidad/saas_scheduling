@@ -6,7 +6,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.config import settings
 from app.core.workspaces import create_shared_tables
-from app.models.subscription import PlatformAdmin, PlatformAudit, SaasPayment, SaasPlan, SaasSubscription
+from app.models.subscription import (
+    PlatformAdmin, PlatformAudit, SaasPayment, SaasPlan, SaasSubscription,
+    SubscriptionDeletion, SubscriptionLifecycleEvent, SubscriptionSupportRequest,
+)
 from app.models.tenant import Tenant
 
 
@@ -68,6 +71,27 @@ def add_legacy_account_fields(connection: Connection) -> None:
         connection.exec_driver_sql("ALTER TABLE public.users ALTER COLUMN created_at SET DEFAULT now()")
 
 
+def add_subscription_lifecycle(connection: Connection) -> None:
+    connection.exec_driver_sql(
+        "ALTER TABLE public.saas_subscriptions "
+        "ADD COLUMN IF NOT EXISTS lifecycle_enabled BOOLEAN NOT NULL DEFAULT true"
+    )
+    connection.exec_driver_sql(
+        "UPDATE public.saas_subscriptions SET lifecycle_enabled = false "
+        "WHERE state = 'paid' AND period_end <= CURRENT_TIMESTAMP"
+    )
+    connection.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_saas_subscriptions_lifecycle_due "
+        "ON public.saas_subscriptions (period_end, tenant_id) WHERE state = 'paid' AND lifecycle_enabled"
+    )
+    for model in (SubscriptionLifecycleEvent, SubscriptionSupportRequest, SubscriptionDeletion):
+        model.__table__.create(connection, checkfirst=True)
+
+
+def add_manual_lifecycle(connection: Connection) -> None:
+    connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS status_since TIMESTAMPTZ")
+
+
 def initialize_platform(connection: Connection) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(845773112)"))
     create_shared_tables(connection)
@@ -76,6 +100,8 @@ def initialize_platform(connection: Connection) -> None:
     for revision, apply in (
         ("0001_platform_subscriptions", init_platform_billing),
         ("0002_legacy_account_fields", add_legacy_account_fields),
+        ("0003_subscription_lifecycle", add_subscription_lifecycle),
+        ("0004_manual_lifecycle", add_manual_lifecycle),
     ):
         if connection.scalar(select(revisions.c.revision).where(revisions.c.revision == revision)) is None:
             apply(connection)

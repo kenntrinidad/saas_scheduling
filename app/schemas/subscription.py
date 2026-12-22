@@ -1,8 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from app.models.user import UserId
 
 
@@ -11,6 +11,14 @@ class AccessOut(BaseModel):
     state: str
     reason: str | None = None
     period_end: datetime | None = None
+    overdue_at: datetime | None = None
+    suspension_at: datetime | None = None
+    archive_at: datetime | None = None
+    termination_at: datetime | None = None
+    can_read: bool = False
+    can_export: bool = False
+    can_renew: bool = True
+    can_request_support: bool = False
 
 
 class PlanOut(BaseModel):
@@ -47,14 +55,52 @@ class BillingOut(BaseModel):
 
 class PaymentSubmission(BaseModel):
     reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    support_request_id: int | None = Field(default=None, gt=0)
 
 
 class PaymentConfirmation(BaseModel):
     paid_on: date
+    support_request_id: int | None = Field(default=None, gt=0)
 
 
 class ReasonIn(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class SupportRequestIn(BaseModel):
+    kind: Literal["recovery", "export"]
+
+
+class SupportReviewIn(ReasonIn):
+    approve: bool
+
+
+class SupportRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    kind: Literal["recovery", "export"]
+    status: str
+    created_at: datetime
+
+
+class DeletionHoldIn(ReasonIn):
+    held: bool
+
+
+class DeletionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    eligible_at: datetime
+    completed_at: datetime | None
+    hold_reason: str | None
+    outcome: str
+
+
+class LifecycleEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    kind: str
+    effective_at: datetime
+    detail: dict
 
 
 class TrialIn(ReasonIn):
@@ -62,7 +108,14 @@ class TrialIn(ReasonIn):
 
 
 class WorkspaceStateIn(ReasonIn):
-    suspended: bool
+    suspended: bool | None = None
+    status: Literal["automatic", "active", "past_due", "suspended", "archived", "terminated"] | None = None
+
+    @model_validator(mode="after")
+    def one_status_input(self):
+        if (self.suspended is None) == (self.status is None):
+            raise ValueError("Provide either status or suspended")
+        return self
 
 
 class AdminWorkspaceOut(BaseModel):

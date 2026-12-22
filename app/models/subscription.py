@@ -1,5 +1,6 @@
 from sqlalchemy import (
-    CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, func,
+    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text,
+    UniqueConstraint, func, true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from datetime import date, datetime
@@ -43,6 +44,7 @@ class SaasSubscription(Base):
     state: Mapped[str] = mapped_column(String(12), default="pending")
     period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lifecycle_enabled: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
 
 class SaasPayment(Base):
@@ -80,3 +82,45 @@ class PlatformAudit(Base):
     reason: Mapped[str] = mapped_column(Text)
     changes: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SubscriptionLifecycleEvent(Base):
+    __tablename__ = "subscription_lifecycle_events"
+    __table_args__ = (UniqueConstraint("tenant_id", "overdue_at", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    overdue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String(30))
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class SubscriptionSupportRequest(Base):
+    __tablename__ = "subscription_support_requests"
+    __table_args__ = (
+        CheckConstraint("kind IN ('recovery', 'export')", name="valid_subscription_support_kind"),
+        CheckConstraint("status IN ('open', 'approved', 'completed', 'rejected')",
+                        name="valid_subscription_support_status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    overdue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(12), default="open")
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SubscriptionDeletion(Base):
+    __tablename__ = "subscription_deletions"
+
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    terminated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    eligible_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hold_reason: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str] = mapped_column(String(30), default="scheduled")

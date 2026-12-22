@@ -77,12 +77,18 @@ def read_current_user(
 ):
     membership = db.get(TenantMembership, current_user.id)
     tenant = membership.tenant if membership else None
+    is_owner = tenant is not None and tenant.owner_id == current_user.id
+    access = access_for(db, tenant) if tenant is not None else None
+    if access is not None and not is_owner:
+        access = access.model_copy(update={
+            "can_read": False, "can_export": False, "can_renew": False, "can_request_support": False,
+        })
     fields = UserOut.model_validate(current_user).model_dump(exclude={"is_owner"})
     return SessionUserOut(
         **fields,
-        is_owner=tenant is not None and tenant.owner_id == current_user.id,
+        is_owner=is_owner,
         workspace=tenant,
-        workspace_access=access_for(db, tenant) if tenant is not None else None,
+        workspace_access=access,
         is_platform_admin=db.get(PlatformAdmin, current_user.id) is not None,
     )
 

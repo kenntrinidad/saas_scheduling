@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AuthGuard, { SignOut, useAccount } from "@/components/AuthGuard";
 import SubscriptionPayments from "@/components/SubscriptionPayments";
 import { apiFetch } from "@/lib/api";
-import { accessLabels, displayDate, displayMoney, type SubscriptionPayment, type WorkspaceAccess } from "@/lib/subscriptions";
+import { accessLabels, displayDate, displayMoney, type DeletionStatus, type SubscriptionPayment, type SupportRequest, type WorkspaceAccess } from "@/lib/subscriptions";
 
 type Workspace = {
   id: number;
@@ -25,15 +25,31 @@ type AuditEntry = {
 
 type Action =
   | { kind: "confirm" | "reject"; payment: SubscriptionPayment }
-  | { kind: "trial" | "suspend" | "restore" };
+  | { kind: "trial" | "status" }
+  | { kind: "approveSupport" | "rejectSupport"; request: SupportRequest }
+  | { kind: "setHold" | "clearHold" };
 
 const actionLabels: Record<Action["kind"], string> = {
   confirm: "Confirm payment",
   reject: "Reject payment",
   trial: "Grant trial",
-  suspend: "Suspend workspace",
-  restore: "Restore workspace",
+  status: "Change workspace status",
+  approveSupport: "Approve support request",
+  rejectSupport: "Reject support request",
+  setHold: "Place deletion hold",
+  clearHold: "Release deletion hold",
 };
+
+const manualStatuses = {
+  automatic: "Follow billing dates",
+  active: "Active",
+  past_due: "Past due",
+  suspended: "Suspended · Recoverable",
+  archived: "Archived",
+  terminated: "Terminated",
+};
+
+type ManualStatus = keyof typeof manualStatuses;
 
 const auditLabels: Record<string, string> = {
   payment_confirmed: "Payment confirmed",
@@ -138,7 +154,7 @@ function AdminContent() {
                     <span className="block break-words font-semibold">{workspace.name}</span>
                     <span className="block break-all text-sm text-slate-600">{workspace.owner_email}</span>
                     <span className="mt-1 block text-sm text-teal-900">
-                      {workspace.status === "active" ? accessLabels[workspace.access.state] : workspace.status}
+                      {accessLabels[workspace.access.state] ?? workspace.access.state}
                       {workspace.pending_payments > 0 && ` · ${workspace.pending_payments} awaiting review`}
                     </span>
                     {workspace.access.period_end && <span className="mt-1 block text-xs text-slate-600">Ends {displayDate(workspace.access.period_end)}</span>}
@@ -172,19 +188,32 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
   const [action, setAction] = useState<Action | null>(null);
   const [reason, setReason] = useState("");
   const [date, setDate] = useState("");
+  const [manualStatus, setManualStatus] = useState<ManualStatus>("automatic");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [support, setSupport] = useState<SupportRequest[]>([]);
+  const [deletion, setDeletion] = useState<DeletionStatus | null>(null);
+  const [lifecycle, setLifecycle] = useState<{
+    id: number; kind: string; effective_at: string; detail: { outcome?: string };
+  }[]>([]);
+  const recovery = support.find((request) => request.kind === "recovery" && request.status === "approved");
 
   const load = useCallback((signal?: AbortSignal) => (
     Promise.all([
       apiFetch<SubscriptionPayment[]>(`${path}/payments`, { signal, cache: "no-store" }),
       apiFetch<AuditEntry[]>(`${path}/audit`, { signal, cache: "no-store" }),
-    ]).then(([nextPayments, nextAudit]) => {
+      apiFetch<SupportRequest[]>(`${path}/support`, { signal, cache: "no-store" }),
+      apiFetch<DeletionStatus | null>(`${path}/deletion`, { signal, cache: "no-store" }),
+      apiFetch<typeof lifecycle>(`${path}/lifecycle`, { signal, cache: "no-store" }),
+    ]).then(([nextPayments, nextAudit, nextSupport, nextDeletion, nextLifecycle]) => {
       if (signal?.aborted) return;
       setPayments(nextPayments);
       setAudit(nextAudit);
+      setSupport(nextSupport);
+      setDeletion(nextDeletion);
+      setLifecycle(nextLifecycle);
       setPaymentMore(nextPayments.length === 20);
       setAuditMore(nextAudit.length === 20);
       setReady(true);
@@ -202,6 +231,7 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
   function begin(next: Action) {
     setAction(next);
     setReason("");
+    setManualStatus("automatic");
     setDate(next.kind === "confirm" ? new Date().toISOString().slice(0, 10) : "");
     setNotice("");
     setError("");
@@ -215,15 +245,24 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
     try {
       if (action.kind === "confirm" || action.kind === "reject") {
         await apiFetch(`${path}/payments/${action.payment.id}/${action.kind}`, {
-          method: "POST", body: JSON.stringify(action.kind === "confirm" ? { paid_on: date } : { reason }),
+          method: "POST", body: JSON.stringify(action.kind === "confirm"
+            ? { paid_on: date, support_request_id: recovery?.id } : { reason }),
         });
       } else if (action.kind === "trial") {
         await apiFetch(`${path}/trial`, {
           method: "POST", body: JSON.stringify({ period_end: new Date(date).toISOString(), reason }),
         });
+      } else if (action.kind === "approveSupport" || action.kind === "rejectSupport") {
+        await apiFetch(`${path}/support/${action.request.id}`, {
+          method: "PATCH", body: JSON.stringify({ approve: action.kind === "approveSupport", reason }),
+        });
+      } else if (action.kind === "setHold" || action.kind === "clearHold") {
+        await apiFetch(`${path}/deletion`, {
+          method: "PATCH", body: JSON.stringify({ held: action.kind === "setHold", reason }),
+        });
       } else {
         await apiFetch(`${path}/status`, {
-          method: "PATCH", body: JSON.stringify({ suspended: action.kind === "suspend", reason }),
+          method: "PATCH", body: JSON.stringify({ status: manualStatus, reason }),
         });
       }
       setAction(null);
@@ -261,26 +300,42 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
       <header>
         <h2 className="break-words text-lg font-semibold">{workspace.name}</h2>
         <p className="break-all text-sm text-slate-600">{workspace.owner_email}</p>
-        <p className="mt-2 text-sm">Workspace {workspace.status} · {accessLabels[workspace.access.state]}</p>
+        <p className="mt-2 text-sm">{accessLabels[workspace.access.state] ?? workspace.access.state}</p>
+        {workspace.access.suspension_at && <p className="mt-1 text-sm text-slate-600">
+          Suspension {displayDate(workspace.access.suspension_at)} · Archive {displayDate(workspace.access.archive_at)} · Termination {displayDate(workspace.access.termination_at)}
+        </p>}
       </header>
 
       <div className="flex flex-wrap gap-4">
-        <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "trial" })}>Grant trial</button>
-        {workspace.status === "active" && <button type="button" className="text-sm font-medium text-rose-800 underline"
-          disabled={busy} onClick={() => begin({ kind: "suspend" })}>Suspend workspace</button>}
-        {workspace.status === "suspended" && <button type="button" className={linkStyle}
-          disabled={busy} onClick={() => begin({ kind: "restore" })}>Restore workspace</button>}
+        {["pending", "legacy", "trial", "expired"].includes(workspace.access.state) && <button type="button"
+          className={linkStyle} disabled={busy} onClick={() => begin({ kind: "trial" })}>Grant trial</button>}
+        {workspace.access.state !== "terminated" && <button type="button" className={linkStyle}
+          disabled={busy} onClick={() => begin({ kind: "status" })}>Change workspace status</button>}
       </div>
       {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
 
       {action && <form onSubmit={save} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
         <h3 className="font-semibold">{actionLabels[action.kind]}</h3>
-        {action.kind === "suspend" && <p className="text-sm text-rose-800">
-          Confirm that you want to pause scheduling and public bookings for this business. Its records will be kept.
-        </p>}
+        {action.kind === "status" && <>
+          <label className="block space-y-1 text-sm font-medium">
+            <span>Status</span>
+            <select className={inputStyle} value={manualStatus}
+              onChange={(event) => setManualStatus(event.target.value as ManualStatus)}>
+              {Object.entries(manualStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          {manualStatus === "active" && <p className="text-sm">Requires valid paid, trial, or rollout access.</p>}
+          {manualStatus === "past_due" && <p className="text-sm">Starts a seven-day payment grace period with normal access.</p>}
+          {manualStatus === "suspended" && <p className="text-sm">Blocks bookings and edits. The owner can view and export records during the 30-day recovery window.</p>}
+          {manualStatus === "archived" && <p className="text-sm">Recovery and exports require support approval during the 30-day archive window.</p>}
+          {manualStatus === "terminated" && <p className="text-sm text-rose-800">Ends access and schedules data deletion under the retention policy. This status cannot be reversed.</p>}
+        </>}
         {action.kind === "confirm" && <p className="break-words text-sm text-slate-700">
           Verify that {displayMoney(action.payment.amount, action.payment.currency)} was received for {action.payment.reference}.
+        </p>}
+        {action.kind === "approveSupport" && <p className="text-sm text-slate-700">
+          Verify the business owner’s identity and document the verification before approving this request.
         </p>}
         {(action.kind === "confirm" || action.kind === "trial") && (
           <label className="block space-y-1 text-sm font-medium">
@@ -302,11 +357,40 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
 
       {!ready && !error && <p role="status" className="text-sm text-slate-600">Loading workspace history…</p>}
       {ready && <>
+        {(deletion || workspace.access.state === "terminated") && <section className="space-y-2 border-t border-slate-200 pt-4">
+          <h3 className="font-semibold">Data deletion</h3>
+          {deletion ? <>
+            <p className="text-sm capitalize">{deletion.outcome.replaceAll("_", " ")} · {displayDate(deletion.completed_at ?? deletion.eligible_at)}</p>
+            {deletion.hold_reason && <p className="text-sm">{deletion.hold_reason}</p>}
+            {!deletion.completed_at && <button type="button" className={linkStyle} disabled={busy}
+              onClick={() => begin({ kind: deletion.hold_reason ? "clearHold" : "setHold" })}>
+              {deletion.hold_reason ? "Release hold" : "Place hold"}
+            </button>}
+          </> : <p className="text-sm">Waiting for deletion scheduling.</p>}
+        </section>}
+        {support.length > 0 && <section className="space-y-3 border-t border-slate-200 pt-4">
+          <h3 className="font-semibold">Support requests</h3>
+          {support.map((request) => <div className="flex flex-wrap items-center gap-3" key={request.id}>
+            <p className="text-sm capitalize">{request.kind} · {request.status} · {displayDate(request.created_at)}</p>
+            {request.status === "open" && workspace.access.state === "archived" && <>
+              <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "approveSupport", request })}>Approve</button>
+              <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "rejectSupport", request })}>Reject</button>
+            </>}
+          </div>)}
+        </section>}
+        {lifecycle.length > 0 && <section className="space-y-2 border-t border-slate-200 pt-4">
+          <h3 className="font-semibold">Subscription activity</h3>
+          <ul className="space-y-2 text-sm">
+            {lifecycle.map((event) => <li key={event.id}>{accessLabels[event.kind] ?? event.kind.replaceAll("_", " ")}
+              {event.detail.outcome && ` · ${event.detail.outcome}`} · {displayDate(event.effective_at)}</li>)}
+          </ul>
+        </section>}
         <section className="border-t border-slate-200 pt-4">
           <h3 className="font-semibold">Payment history</h3>
           <SubscriptionPayments payments={payments} actions={(payment) => payment.state === "pending" && (
             <div className="flex flex-wrap gap-4">
-              <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "confirm", payment })}>Review and confirm</button>
+              {(workspace.access.can_renew || (workspace.access.state === "archived" && recovery)) &&
+                <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "confirm", payment })}>Review and confirm</button>}
               <button type="button" className={linkStyle} disabled={busy} onClick={() => begin({ kind: "reject", payment })}>Reject</button>
             </div>
           )} />

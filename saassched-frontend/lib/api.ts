@@ -6,7 +6,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function request(endpoint: string, options: RequestInit): Promise<Response> {
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
   const headers: Record<string, string> = {
@@ -34,5 +34,13 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
     throw new ApiError(response.status, message);
   }
 
-  return response.json();
+  return response;
+}
+
+export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  return (await request(endpoint, options)).json();
+}
+
+export async function apiDownload(endpoint: string, options: RequestInit): Promise<Blob> {
+  return (await request(endpoint, options)).blob();
 }
