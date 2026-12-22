@@ -92,6 +92,24 @@ def add_manual_lifecycle(connection: Connection) -> None:
     connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS status_since TIMESTAMPTZ")
 
 
+def restore_manual_active_selection(connection: Connection) -> None:
+    connection.exec_driver_sql("""
+        UPDATE public.tenants AS tenant
+        SET status_since = recent.created_at
+        FROM (
+            SELECT DISTINCT ON (tenant_id) tenant_id, created_at, changes
+            FROM public.platform_audit
+            WHERE action IN (
+                'workspace_active', 'workspace_past_due', 'workspace_suspended',
+                'workspace_archived', 'workspace_terminated'
+            )
+            ORDER BY tenant_id, id DESC
+        ) AS recent
+        WHERE tenant.id = recent.tenant_id AND tenant.status = 'active'
+          AND tenant.status_since IS NULL AND recent.changes ->> 'selection' = 'active'
+    """)
+
+
 def initialize_platform(connection: Connection) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(845773112)"))
     create_shared_tables(connection)
@@ -102,6 +120,7 @@ def initialize_platform(connection: Connection) -> None:
         ("0002_legacy_account_fields", add_legacy_account_fields),
         ("0003_subscription_lifecycle", add_subscription_lifecycle),
         ("0004_manual_lifecycle", add_manual_lifecycle),
+        ("0005_manual_active_selection", restore_manual_active_selection),
     ):
         if connection.scalar(select(revisions.c.revision).where(revisions.c.revision == revision)) is None:
             apply(connection)

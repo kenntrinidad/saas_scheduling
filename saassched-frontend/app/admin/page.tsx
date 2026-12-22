@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AuthGuard, { SignOut, useAccount } from "@/components/AuthGuard";
 import SubscriptionPayments from "@/components/SubscriptionPayments";
 import { apiFetch } from "@/lib/api";
-import { accessLabels, displayDate, displayMoney, type DeletionStatus, type SubscriptionPayment, type SupportRequest, type WorkspaceAccess } from "@/lib/subscriptions";
+import { accessLabels, displayDate, displayMoney, periodEndLabel, statusModeLabel, type DeletionStatus, type SubscriptionPayment, type SupportRequest, type WorkspaceAccess } from "@/lib/subscriptions";
 
 type Workspace = {
   id: number;
@@ -155,9 +155,10 @@ function AdminContent() {
                     <span className="block break-all text-sm text-slate-600">{workspace.owner_email}</span>
                     <span className="mt-1 block text-sm text-teal-900">
                       {accessLabels[workspace.access.state] ?? workspace.access.state}
+                      {" · "}{statusModeLabel(workspace.access)}
                       {workspace.pending_payments > 0 && ` · ${workspace.pending_payments} awaiting review`}
                     </span>
-                    {workspace.access.period_end && <span className="mt-1 block text-xs text-slate-600">Ends {displayDate(workspace.access.period_end)}</span>}
+                    {workspace.access.period_end && <span className="mt-1 block text-xs text-slate-600">{periodEndLabel(workspace.access)} {displayDate(workspace.access.period_end)}</span>}
                   </button>
                 </li>
               ))}
@@ -300,7 +301,7 @@ function WorkspaceDetails({ workspace, onChange }: { workspace: Workspace; onCha
       <header>
         <h2 className="break-words text-lg font-semibold">{workspace.name}</h2>
         <p className="break-all text-sm text-slate-600">{workspace.owner_email}</p>
-        <p className="mt-2 text-sm">{accessLabels[workspace.access.state] ?? workspace.access.state}</p>
+        <p className="mt-2 text-sm">{accessLabels[workspace.access.state] ?? workspace.access.state} · {statusModeLabel(workspace.access)}</p>
         {workspace.access.suspension_at && <p className="mt-1 text-sm text-slate-600">
           Suspension {displayDate(workspace.access.suspension_at)} · Archive {displayDate(workspace.access.archive_at)} · Termination {displayDate(workspace.access.termination_at)}
         </p>}

@@ -36,7 +36,7 @@ def reconcile() -> int:
                 SubscriptionDeletion, SubscriptionDeletion.tenant_id == SaasSubscription.tenant_id,
             ).where(
                 SaasSubscription.tenant_id > cursor,
-                or_(Tenant.status_since.is_not(None), and_(
+                or_(and_(Tenant.status != "active", Tenant.status_since.is_not(None)), and_(
                     SaasSubscription.state == "paid", SaasSubscription.lifecycle_enabled.is_(True),
                     SaasSubscription.period_end <= utc_now(),
                 )),

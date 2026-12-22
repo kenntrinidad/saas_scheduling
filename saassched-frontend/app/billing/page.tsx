@@ -6,7 +6,7 @@ import AuthGuard, { SignOut, useAccount } from "@/components/AuthGuard";
 import SubscriptionPayments from "@/components/SubscriptionPayments";
 import RestrictedRecords from "@/components/RestrictedRecords";
 import { apiDownload, apiFetch } from "@/lib/api";
-import { accessLabels, displayDate, displayMoney, type SubscriptionPayment, type SupportRequest, type WorkspaceAccess } from "@/lib/subscriptions";
+import { accessLabels, displayDate, displayMoney, periodEndLabel, statusModeLabel, type SubscriptionPayment, type SupportRequest, type WorkspaceAccess } from "@/lib/subscriptions";
 
 type Billing = {
   access: WorkspaceAccess;
@@ -43,6 +43,9 @@ function BillingContent() {
   const [support, setSupport] = useState<SupportRequest[]>([]);
   const accountState = account?.workspace_access?.state;
   const accountReason = account?.workspace_access?.reason;
+  const accountStatusMode = account?.workspace_access?.status_mode;
+  const accountPeriodEnd = account?.workspace_access?.period_end;
+  const accountSuspensionAt = account?.workspace_access?.suspension_at;
 
   const load = useCallback((signal?: AbortSignal) => (
     apiFetch<Billing>("/billing", { signal, cache: "no-store" }).then(async (data) => {
@@ -62,7 +65,7 @@ function BillingContent() {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load, accountState, accountReason]);
+  }, [load, accountState, accountReason, accountStatusMode, accountPeriodEnd, accountSuspensionAt]);
 
   const recovery = support.find((request) => request.kind === "recovery" && request.status === "approved");
   const approvedExport = support.find((request) => request.kind === "export" && request.status === "approved");
@@ -78,7 +81,7 @@ function BillingContent() {
         const url = URL.createObjectURL(file);
         const link = document.createElement("a");
         link.href = url;
-        link.download = "workspace-records.json";
+        link.download = "workspace-records.xlsx";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         setNotice("The workspace export is ready in your downloads.");
@@ -160,9 +163,10 @@ function BillingContent() {
                 </p>
               </div>
               <div>
-                <p className="text-sm font-semibold text-teal-800">{pending && billing.access.state === "pending"
+                <p className="text-sm font-semibold text-teal-800" aria-live="polite">Current status · {pending && billing.access.state === "pending"
                   ? "Payment awaiting review" : accessLabels[billing.access.state]}</p>
-                {billing.access.period_end && <p className="mt-1 text-sm text-slate-600">Paid or trial period ends {displayDate(billing.access.period_end)}</p>}
+                <p className="mt-1 text-sm text-slate-600">{statusModeLabel(billing.access)}</p>
+                {billing.access.period_end && <p className="mt-1 text-sm text-slate-600">{periodEndLabel(billing.access)} {displayDate(billing.access.period_end)}</p>}
               </div>
             </div>
             {reasonMessage(billing.access) && <p className="mt-4 text-sm text-slate-700">{reasonMessage(billing.access)}</p>}
@@ -186,7 +190,7 @@ function BillingContent() {
               </>}
               {(billing.access.can_export || approvedExport) && <button type="button"
                 className="rounded-lg bg-teal-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                disabled={busy} onClick={() => void handleRecords("download")}>Download workspace records</button>}
+                disabled={busy} onClick={() => void handleRecords("download")}>Download Excel workbook</button>}
             </section>
           )}
 

@@ -216,6 +216,7 @@ export default function AppointmentsPage() {
               {view === "week" && (
                 <WeekGrid
                   weekStart={startOfWeek(refDate)}
+                  staff={visibleStaff}
                   appointments={visibleAppointments}
                   onSelectAppointment={setSelectedAppt}
                 />

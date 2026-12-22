@@ -6,7 +6,10 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from io import BytesIO
 from urllib.parse import urlencode
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import inspect, text
@@ -45,7 +48,12 @@ def api(app, method, path, *, body=None, token=None, form=False):
             "root_path": "", "query_string": query.encode(), "headers": headers,
             "client": ("local", 10000), "server": ("local", 80),
         }, receive, send)
-        return messages[0]["status"], json.loads(b"".join(item.get("body", b"") for item in messages[1:]))
+        headers = dict(messages[0]["headers"])
+        payload = b"".join(item.get("body", b"") for item in messages[1:])
+        if headers.get(b"content-type") == b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+            assert headers[b"content-disposition"] == b'attachment; filename="workspace-records.xlsx"'
+            return messages[0]["status"], payload
+        return messages[0]["status"], json.loads(payload)
 
     return asyncio.run(run())
 
@@ -54,6 +62,15 @@ def call(app, method, path, status, **kwargs):
     received, result = api(app, method, path, **kwargs)
     assert received == status, (method, path, received, result)
     return result
+
+
+def workbook_sheet(payload, name):
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with ZipFile(BytesIO(payload)) as archive:
+        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        sheet = workbook.find(f".//s:sheet[@name='{name}']", ns)
+        assert sheet is not None
+        return ElementTree.fromstring(archive.read(f"xl/worksheets/sheet{sheet.attrib['sheetId']}.xml"))
 
 
 def login(app, email):
@@ -144,7 +161,7 @@ def test_platform_billing_lifecycle(monkeypatch):
             connection.execute(revisions.insert().values(revision="0001_platform_subscriptions"))
 
     from app.main import app
-    from app.core.platform_migrations import initialize_platform
+    from app.core.platform_migrations import initialize_platform, restore_manual_active_selection
     from app.platform_admin import check_admin_account, grant_admin
 
     assert grant_admin("admin@example.com", new_password=PASSWORD)
@@ -218,13 +235,27 @@ def test_platform_billing_lifecycle(monkeypatch):
     assert repeat["period_end"] == approved["period_end"]
     assert len(call(app, "GET", f"{p1}/audit", 200, token=admin)) == 1
     call(app, "GET", f"{public}/booking", 200)
-    call(app, "POST", f"{public}/booking-requests", 201, body={
-        "full_name": "Booking for First", "phone": "1234", "preferred_time": "2030-01-01T09:00:00+08:00",
+    booking = call(app, "POST", f"{public}/booking-requests", 201, body={
+        "full_name": "Booking for First", "phone": "01234", "preferred_time": "2030-01-01T09:00:00+08:00",
+        "notes": "=1+1",
     })
+    approve = f"/booking-requests/{booking['id']}/approve"
+    call(app, "POST", approve, 403, token=staff)
+    assert call(app, "POST", approve, 200, token=owner)["status"] == "approved"
+    call(app, "POST", approve, 409, token=owner)
+    clients = call(app, "GET", "/clients", 200, token=owner)
+    assert [client["full_name"] for client in clients] == ["Booking for First"]
     call(app, "GET", "/clients", 200, token=staff)
     staff_info = call(app, "GET", "/auth/me", 200, token=staff)
     profile = call(app, "POST", "/staff", 201, token=owner, body={"full_name": "Same workspace", "user_id": str(staff_info["id"])})
     assert profile["user_id"] == staff_info["id"]
+    service = call(app, "POST", "/services", 201, token=owner, body={
+        "name": "Massage", "duration_minutes": 30, "price": 450,
+    })
+    appointment = call(app, "POST", "/appointments", 201, token=owner, body={
+        "client_id": clients[0]["id"], "staff_id": profile["id"],
+        "service_ids": [service["id"]], "appointment_date": booking["preferred_time"],
+    })
     call(app, "GET", "/clients", 403, token=other)
     assert call(app, "GET", "/payments", 200, token=owner) == []
 
@@ -238,7 +269,13 @@ def test_platform_billing_lifecycle(monkeypatch):
     call(app, "GET", "/booking-requests", 403, token=owner)
     assert call(app, "GET", "/billing", 200, token=owner)["access"]["reason"] == "workspace_suspended"
     assert call(app, "GET", "/billing/records/booking_requests", 200, token=owner)["items"]
-    assert call(app, "POST", "/billing/export", 200, token=owner)["records"]["booking_requests"]
+    appointments = call(app, "GET", "/billing/records/appointments", 200, token=owner)["items"]
+    assert appointments[0]["client_name"] == "Booking for First"
+    assert appointments[0]["staff_name"] == "Same workspace"
+    lines = call(app, "GET", "/billing/records/appointment_services", 200, token=owner)["items"]
+    assert lines[0]["appointment_id"] == appointment["id"]
+    assert lines[0]["service_name"] == "Massage"
+    assert lines[0]["appointment_date"] == appointments[0]["appointment_date"]
     call(app, "GET", "/billing/records/booking_requests", 403, token=staff)
     def set_age(days: int):
         with Session(engine) as db, db.begin():
@@ -284,8 +321,15 @@ def test_platform_billing_lifecycle(monkeypatch):
     call(app, "GET", "/billing/records/booking_requests", 403, token=staff)
     call(app, "GET", "/billing/records/booking_requests", 403, token=other)
     export = call(app, "POST", "/billing/export", 200, token=owner)
-    assert export["records"]["booking_requests"][0]["full_name"] == "Booking for First"
-    assert "user_id" not in export["records"]["staff"][0]
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    booking_sheet = workbook_sheet(export, "booking_requests")
+    booking_text = [cell.text for cell in booking_sheet.findall(".//s:t", ns)]
+    assert {"Booking for First", "01234", "=1+1"}.issubset(booking_text)
+    assert booking_sheet.find(".//s:f", ns) is None
+    staff_text = [cell.text for cell in workbook_sheet(export, "staff").findall(".//s:t", ns)]
+    assert "user_id" not in staff_text
+    service_text = [cell.text for cell in workbook_sheet(export, "appointment_services").findall(".//s:t", ns)]
+    assert {"service_name", "Massage", "Booking for First", "Same workspace"}.issubset(service_text)
 
     renewal = call(app, "POST", "/billing/payments", 201, token=owner, body={"reference": "FIRST-003"})
     call(app, "POST", f"{p1}/payments/{renewal['id']}/confirm", 200, token=admin, body=paid_date)
@@ -300,6 +344,29 @@ def test_platform_billing_lifecycle(monkeypatch):
         "reason": "Pilot access", "period_end": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
     })
     assert trial["allowed"] and trial["state"] == "trial"
+    def check_trial_status(status, state, mode):
+        updated = call(app, "PATCH", f"{p2}/status", 200, token=admin,
+                       body={"status": status, "reason": "Verify trial status display"})
+        rows = call(app, "GET", "/admin/workspaces", 200, token=admin)["items"]
+        admin_access = next(row["access"] for row in rows if row["id"] == second["id"])
+        for access in (
+            updated, admin_access,
+            call(app, "GET", "/billing", 200, token=other)["access"],
+            call(app, "GET", "/auth/me", 200, token=other)["workspace_access"],
+        ):
+            assert access["state"] == state
+            assert access["status_mode"] == mode
+            assert access["period_end"] == trial["period_end"]
+
+    check_trial_status("active", "trial", "manual")
+    with Session(engine) as db, db.begin():
+        db.get(Tenant, second["id"]).status_since = None
+    with engine.begin() as connection:
+        restore_manual_active_selection(connection)
+    assert call(app, "GET", "/billing", 200, token=other)["access"]["status_mode"] == "manual"
+    check_trial_status("automatic", "trial", "automatic")
+    check_trial_status("past_due", "past_due", "manual")
+    check_trial_status("automatic", "trial", "automatic")
     assert call(app, "GET", "/booking-requests", 200, token=other) == []
     assert call(app, "GET", "/clients/1", 200, token=legacy_token)["full_name"] == "Existing client"
 

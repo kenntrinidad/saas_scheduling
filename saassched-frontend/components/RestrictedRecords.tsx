@@ -17,6 +17,11 @@ const categories = {
 
 type RecordPage = { items: Record<string, string | number | boolean | null>[]; has_more: boolean };
 
+const preferredFields: Record<string, string[]> = {
+  appointments: ["client_name", "staff_name", "appointment_date", "status"],
+  appointment_services: ["service_name", "client_name", "staff_name", "appointment_date"],
+};
+
 export default function RestrictedRecords() {
   const [category, setCategory] = useState("appointments");
 
@@ -59,15 +64,17 @@ function RecordsPage({ category }: { category: string }) {
   if (error) return <p role="alert" className="text-sm text-rose-800">{error}</p>;
   if (!page) return <p role="status" className="text-sm">Loading records…</p>;
   const fields = Object.keys(page.items[0] ?? {});
+  const preferred = (preferredFields[category] ?? []).filter((field) => fields.includes(field));
+  const visibleFields = [...preferred, ...fields.filter((field) => !preferred.includes(field))];
   return <>
     {!fields.length ? <p className="text-sm">No records to display.</p> :
       <div className="overflow-x-auto" tabIndex={0} aria-label="Read-only records">
         <table className="w-full text-left text-sm">
-          <thead><tr>{fields.map((field) =>
+          <thead><tr>{visibleFields.map((field) =>
             <th key={field} scope="col" className="whitespace-nowrap bg-slate-100 p-2 capitalize">{field.replaceAll("_", " ")}</th>
           )}</tr></thead>
           <tbody>{page.items.map((row, index) =>
-            <tr key={index} className="border-b border-slate-100">{fields.map((field) =>
+            <tr key={index} className="border-b border-slate-100">{visibleFields.map((field) =>
               <td key={field} className="max-w-72 break-words p-2 align-top">{row[field] == null ? "—" : String(row[field])}</td>
             )}</tr>
           )}</tbody>

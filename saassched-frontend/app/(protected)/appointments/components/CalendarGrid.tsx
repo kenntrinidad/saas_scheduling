@@ -40,28 +40,37 @@ function formatHourLabel(row: string): string {
 interface AppointmentBlockProps {
   appt: Appointment;
   onSelect?: (appt: Appointment) => void;
+  staffName?: string;
+  lane?: number;
+  laneCount?: number;
 }
 
-function AppointmentBlock({ appt, onSelect }: AppointmentBlockProps) {
+function blockHeight(appt: Appointment) {
+  return Math.max((appt.duration_minutes / SLOT_MINUTES) * ROW_HEIGHT - 4, 28);
+}
+
+function AppointmentBlock({ appt, onSelect, staffName, lane = 0, laneCount = 1 }: AppointmentBlockProps) {
   const style = STATUS_STYLES[appt.status];
   const top = (minutesFromOpen(appt.start_time) / SLOT_MINUTES) * ROW_HEIGHT;
-  const height = Math.max((appt.duration_minutes / SLOT_MINUTES) * ROW_HEIGHT - 4, 28);
-
+  const title = [appt.client_name, staffName, appt.service_name].filter(Boolean).join(" — ");
   return (
     <button
       onClick={() => onSelect?.(appt)}
-      className="absolute left-1 right-1 rounded-md border-l-4 px-2 py-1 text-left text-xs leading-tight shadow-sm hover:shadow-md transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55]"
+      className="absolute overflow-hidden rounded-md border-l-4 px-2 py-0.5 text-left text-xs leading-tight shadow-sm hover:shadow-md transition-shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55]"
       style={{
         top,
-        height,
+        height: blockHeight(appt),
+        left: `calc(${lane * 100 / laneCount}% + 4px)`,
+        width: `calc(${100 / laneCount}% - 8px)`,
         backgroundColor: style.bg,
         borderColor: style.border,
         color: style.text,
       }}
-      title={`${appt.client_name} — ${appt.service_name}`}
+      title={title}
+      aria-label={title}
     >
       <span className="block font-semibold truncate">{appt.client_name}</span>
-      <span className="block truncate opacity-80">{appt.service_name}</span>
+      <span className="block truncate opacity-80">{staffName ?? appt.service_name}</span>
     </button>
   );
 }
@@ -133,29 +142,58 @@ export function DayGrid({ date, staff, appointments, onSelectAppointment }: DayG
 
 interface WeekGridProps {
   weekStart: Date;
+  staff: Staff[];
   appointments: Appointment[];
   onSelectAppointment?: (appt: Appointment) => void;
 }
 
+function layoutDay(appointments: Appointment[]) {
+  const sorted = appointments.map((appt) => ({
+    appt,
+    top: minutesFromOpen(appt.start_time) * ROW_HEIGHT / SLOT_MINUTES,
+  })).sort((a, b) => a.top - b.top);
+  const groups = [];
+  let index = 0;
+  while (index < sorted.length) {
+    const group = [];
+    const laneEnds: number[] = [];
+    let groupEnd = sorted[index].top;
+    do {
+      const { appt, top } = sorted[index++];
+      const available = laneEnds.findIndex((end) => end <= top);
+      const lane = available === -1 ? laneEnds.length : available;
+      laneEnds[lane] = top + blockHeight(appt);
+      groupEnd = Math.max(groupEnd, laneEnds[lane]);
+      group.push({ appt, lane });
+    } while (index < sorted.length && sorted[index].top < groupEnd);
+    groups.push({ items: group, laneCount: laneEnds.length });
+  }
+  return groups;
+}
+
 /** Week view: 7 days as columns (all filtered staff combined per day). */
-export function WeekGrid({ weekStart, appointments, onSelectAppointment }: WeekGridProps) {
+export function WeekGrid({ weekStart, staff, appointments, onSelectAppointment }: WeekGridProps) {
   const rows = timeRows();
+  const staffNames = new Map(staff.map((member) => [member.id, member.full_name]));
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(weekStart);
     d.setDate(d.getDate() + i);
-    return d;
+    const groups = layoutDay(appointments.filter((a) => new Date(a.start_time).toDateString() === d.toDateString()));
+    const lanes = Math.max(1, ...groups.map((group) => group.laneCount));
+    return { date: d, groups, minWidth: 120 * lanes };
   });
+  const columns = days.map(({ minWidth }) => `minmax(${minWidth}px, 1fr)`).join(" ");
 
   return (
     <div className="overflow-x-auto">
-      <div className="grid min-w-[900px]" style={{ gridTemplateColumns: `72px repeat(7, minmax(120px, 1fr))` }}>
+      <div className="grid" style={{ gridTemplateColumns: `72px ${columns}` }}>
         <div className="sticky top-0 bg-white border-b border-neutral-200" />
-        {days.map((d) => (
+        {days.map(({ date }) => (
           <div
-            key={d.toISOString()}
+            key={date.toISOString()}
             className="sticky top-0 bg-white border-b border-l border-neutral-200 px-2 py-2 text-sm font-semibold text-neutral-800"
           >
-            {d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })}
+            {date.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })}
           </div>
         ))}
 
@@ -171,20 +209,17 @@ export function WeekGrid({ weekStart, appointments, onSelectAppointment }: WeekG
           ))}
         </div>
 
-        {days.map((d) => {
-          const dayKey = d.toDateString();
-          const dayAppointments = appointments.filter((a) => new Date(a.start_time).toDateString() === dayKey);
-          return (
-            <div key={d.toISOString()} className="relative border-l border-neutral-200">
+        {days.map(({ date, groups }) => (
+            <div key={date.toISOString()} className="relative border-l border-neutral-200">
               {rows.map((row) => (
                 <div key={row} className="border-b border-neutral-100" style={{ height: ROW_HEIGHT }} />
               ))}
-              {dayAppointments.map((appt) => (
-                <AppointmentBlock key={appt.id} appt={appt} onSelect={onSelectAppointment} />
-              ))}
+              {groups.flatMap(({ items, laneCount }) => items.map(({ appt, lane }) => (
+                <AppointmentBlock key={appt.id} appt={appt} onSelect={onSelectAppointment}
+                  staffName={staffNames.get(appt.staff_id)} lane={lane} laneCount={laneCount} />
+              )))}
             </div>
-          );
-        })}
+        ))}
       </div>
     </div>
   );

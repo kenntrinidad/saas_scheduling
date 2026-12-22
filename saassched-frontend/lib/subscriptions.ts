@@ -1,6 +1,7 @@
 export type WorkspaceAccess = {
   allowed: boolean;
   state: string;
+  status_mode: "automatic" | "manual";
   reason: string | null;
   period_end: string | null;
   suspension_at: string | null;
@@ -33,9 +34,9 @@ export type SubscriptionPayment = {
 };
 
 export const accessLabels: Record<string, string> = {
-  legacy: "Rollout access",
+  legacy: "Active",
   pending: "Awaiting subscription",
-  trial: "Trial",
+  trial: "Active",
   paid: "Active",
   expired: "Expired",
   past_due: "Past due",
@@ -43,6 +44,14 @@ export const accessLabels: Record<string, string> = {
   archived: "Archived",
   terminated: "Terminated",
 };
+
+export function statusModeLabel(access: WorkspaceAccess) {
+  return access.status_mode === "manual" ? "Set by Platform Admin" : "Follow billing dates";
+}
+
+export function periodEndLabel(access: WorkspaceAccess) {
+  return access.state === "trial" ? "Trial ends" : "Billing period ends";
+}
 
 export type SupportRequest = {
   id: number;

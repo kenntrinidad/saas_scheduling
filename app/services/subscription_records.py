@@ -1,4 +1,3 @@
-import json
 from decimal import Decimal
 from tempfile import SpooledTemporaryFile
 
@@ -8,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
+from xlsxwriter import Workbook
 
 from app.core.workspaces import workspace_schema_map
 from app.models.appointment import Appointment, AppointmentService
@@ -28,6 +28,8 @@ RECORD_TABLES = {
     for model in (Appointment, AppointmentService, BookingRequest, Client, Payment,
                   Service, Staff, StaffSchedule, StaffTimeOff)
 }
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+XLSX_ROW_LIMIT = 1_048_576
 
 
 def _records_query(category: str):
@@ -35,7 +37,24 @@ def _records_query(category: str):
     if table is None:
         raise HTTPException(status_code=404, detail="Record category not found")
     columns = [column for column in table.columns if column.name != "user_id"]
-    return select(*columns).order_by(*table.primary_key.columns)
+    query = select(*columns).select_from(table)
+    appointment = Appointment.__table__
+    if category == "appointment_services":
+        service = Service.__table__
+        query = (
+            query.outerjoin(appointment, table.c.appointment_id == appointment.c.id)
+            .outerjoin(service, table.c.service_id == service.c.id)
+            .add_columns(service.c.name.label("service_name"), appointment.c.appointment_date)
+        )
+    if category in {"appointments", "appointment_services"}:
+        client = Client.__table__
+        staff = Staff.__table__
+        query = (
+            query.outerjoin(client, appointment.c.client_id == client.c.id)
+            .outerjoin(staff, appointment.c.staff_id == staff.c.id)
+            .add_columns(client.c.full_name.label("client_name"), staff.c.full_name.label("staff_name"))
+        )
+    return query.order_by(*table.primary_key.columns)
 
 
 def _connection(db: Session, tenant: Tenant):
@@ -97,6 +116,30 @@ def review_request(db: Session, tenant_id: int, request_id: int, actor: UserId,
     return request
 
 
+def _write_workbook(connection, output) -> None:
+    with Workbook(output, {
+        "constant_memory": True,
+        "strings_to_formulas": False,
+        "strings_to_urls": False,
+    }) as workbook:
+        header_style = workbook.add_format({"bold": True})
+        for category in RECORD_TABLES:
+            with connection.execution_options(yield_per=500).execute(_records_query(category)) as result:
+                fields = list(result.keys())
+                sheet = workbook.add_worksheet(category)
+                sheet.freeze_panes(1, 0)
+                sheet.write_row(0, 0, fields, header_style)
+                for index, row in enumerate(result.mappings()):
+                    part, row_index = divmod(index, XLSX_ROW_LIMIT - 1)
+                    if part and row_index == 0:
+                        sheet = workbook.add_worksheet(f"{category}_{part + 1}")
+                        sheet.freeze_panes(1, 0)
+                        sheet.write_row(0, 0, fields, header_style)
+                    values = jsonable_encoder(dict(row), custom_encoder={Decimal: str})
+                    sheet.write_row(row_index + 1, 0, [values[field] for field in fields])
+            connection.execution_options(yield_per=None, stream_results=False)
+
+
 def export_records(db: Session, tenant_id: int, owner_id: UserId, request_id: int | None) -> StreamingResponse:
     tenant, subscription = lock_subscription(db, tenant_id)
     access = workspace_access(tenant, subscription)
@@ -111,20 +154,7 @@ def export_records(db: Session, tenant_id: int, owner_id: UserId, request_id: in
     # Serialize in batches to an ephemeral file and issue no reusable download URL.
     output = SpooledTemporaryFile(max_size=1024 * 1024)
     try:
-        connection = _connection(db, tenant)
-        output.write(b'{"version":1,"records":{')
-        for index, category in enumerate(RECORD_TABLES):
-            if index:
-                output.write(b",")
-            output.write(json.dumps(category).encode() + b":[")
-            with connection.execution_options(yield_per=500).execute(_records_query(category)) as result:
-                for row_index, row in enumerate(result.mappings()):
-                    if row_index:
-                        output.write(b",")
-                    output.write(json.dumps(jsonable_encoder(dict(row), custom_encoder={Decimal: str})).encode())
-            connection.execution_options(yield_per=None, stream_results=False)
-            output.write(b"]")
-        output.write(b"}}")
+        _write_workbook(_connection(db, tenant), output)
         latest = workspace_access(tenant, subscription)
         if (request is None and not latest.can_export) or (request is not None and latest.state != "archived"):
             raise HTTPException(status_code=403, detail="The export window has ended")
@@ -139,7 +169,7 @@ def export_records(db: Session, tenant_id: int, owner_id: UserId, request_id: in
         raise
 
     return StreamingResponse(
-        iter(lambda: output.read(65536), b""), media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="workspace-records.json"', "Cache-Control": "no-store"},
+        iter(lambda: output.read(65536), b""), media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": 'attachment; filename="workspace-records.xlsx"', "Cache-Control": "no-store"},
         background=BackgroundTask(output.close),
     )

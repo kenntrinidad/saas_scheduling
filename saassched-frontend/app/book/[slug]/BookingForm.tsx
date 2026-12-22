@@ -4,6 +4,15 @@ import { useEffect, useState } from "react";
 
 import { API_BASE } from "@/lib/api-base";
 
+const preferredTimes = Array.from({ length: 48 }, (_, index) => {
+  const hour = Math.floor(index / 2);
+  const minute = index % 2 === 0 ? "00" : "30";
+  return {
+    value: `${String(hour).padStart(2, "0")}:${minute}`,
+    label: `${hour % 12 || 12}:${minute} ${hour < 12 ? "AM" : "PM"}`,
+  };
+});
+
 export default function BookingForm({ slug }: { slug: string }) {
   const bookingPath = `${API_BASE}/public/${encodeURIComponent(slug)}`;
   const [businessName, setBusinessName] = useState("");
@@ -11,7 +20,7 @@ export default function BookingForm({ slug }: { slug: string }) {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [date, setDate] = useState("");
-  const [time, setTime] = useState("09:00");
+  const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -55,8 +64,10 @@ export default function BookingForm({ slug }: { slug: string }) {
       });
 
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(body || "Failed to submit request");
+        const body = await res.json().catch(() => null);
+        const detail = body?.detail;
+        const message = typeof detail === "string" ? detail : detail?.[0]?.msg;
+        throw new Error(message || "We couldn't send your booking request. Please try again.");
       }
 
       setSuccess(true);
@@ -64,10 +75,10 @@ export default function BookingForm({ slug }: { slug: string }) {
       setPhone("");
       setEmail("");
       setDate("");
-      setTime("09:00");
+      setTime("");
       setNotes("");
-    } catch (err: any) {
-      setError(err.message || "Something went wrong");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn't send your booking request. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -77,17 +88,22 @@ export default function BookingForm({ slug }: { slug: string }) {
     <div className="min-h-screen bg-[#FAFAF8] px-4 py-10">
       <div className="mx-auto w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8">
         <h1 className="text-2xl font-bold text-neutral-900">
-          {businessName ? `Book with ${businessName}` : "Request an appointment"}
+          {businessName ? `Request an appointment at ${businessName}` : "Request an appointment"}
         </h1>
+        {businessName && !success && (
+          <p className="mt-2 text-sm leading-relaxed text-neutral-600">
+            Share your preferred date, time, and service. {businessName} will review your request before confirming your visit.
+          </p>
+        )}
 
         {success && (
-          <div className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Request received. Please wait for the shop to confirm your appointment.
+          <div role="status" className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            Your request has been sent to {businessName}. Please wait for confirmation before your visit.
           </div>
         )}
 
         {error && (
-          <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         )}
@@ -103,8 +119,10 @@ export default function BookingForm({ slug }: { slug: string }) {
             />
           </Field>
 
+          <p className="text-sm text-neutral-600">Enter a phone number or email so the business can contact you.</p>
           <Field label="Phone">
             <input
+              type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
@@ -133,13 +151,17 @@ export default function BookingForm({ slug }: { slug: string }) {
               />
             </Field>
             <Field label="Preferred time *">
-              <input
-                type="time"
+              <select
                 required
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-gray-300 focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-              />
+                className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-800 focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+              >
+                <option value="" disabled>Select a time</option>
+                {preferredTimes.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
             </Field>
           </div>
 

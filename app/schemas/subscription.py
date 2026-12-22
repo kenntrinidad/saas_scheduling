@@ -9,6 +9,7 @@ from app.models.user import UserId
 class AccessOut(BaseModel):
     allowed: bool
     state: str
+    status_mode: Literal["automatic", "manual"] = "automatic"
     reason: str | None = None
     period_end: datetime | None = None
     overdue_at: datetime | None = None

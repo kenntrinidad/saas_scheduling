@@ -37,6 +37,7 @@ def workspace_access(tenant: Tenant, subscription: SaasSubscription | None, now:
     if subscription and subscription.period_start and subscription.period_start > now:
         state = "pending"
     status = "active" if billing_only else tenant.status
+    manual = not billing_only and (status != "active" or tenant.status_since is not None)
     if status in LIFECYCLE_DAYS and tenant.status_since is not None:
         overdue_at = tenant.status_since - timedelta(days=LIFECYCLE_DAYS[status])
     dates = {}
@@ -56,7 +57,8 @@ def workspace_access(tenant: Tenant, subscription: SaasSubscription | None, now:
     if status not in {"active", *LIFECYCLE_DAYS}:
         allowed, recoverable, reason = False, False, f"workspace_{status}"
     return AccessOut(
-        allowed=allowed, state=state, reason=reason, period_end=end, overdue_at=overdue_at,
+        allowed=allowed, state=state, status_mode="manual" if manual else "automatic",
+        reason=reason, period_end=end, overdue_at=overdue_at,
         can_read=recoverable, can_export=recoverable, can_renew=state not in {"archived", "terminated"},
         can_request_support=state == "archived", **dates,
     )
@@ -143,11 +145,12 @@ def record_lifecycle(db: Session, tenant: Tenant, access: AccessOut, now: dateti
     recorded = set(db.scalars(select(SubscriptionLifecycleEvent.kind).filter_by(
         tenant_id=tenant.id, overdue_at=access.overdue_at,
     )))
+    manual_start = tenant.status_since if tenant.status in LIFECYCLE_DAYS else None
     previous = "paid"
     for kind, effective_at in stages.items():
         if effective_at > now:
             break
-        if kind not in recorded and (tenant.status_since is None or effective_at >= tenant.status_since):
+        if kind not in recorded and (manual_start is None or effective_at >= manual_start):
             db.add(SubscriptionLifecycleEvent(
                 tenant_id=tenant.id, overdue_at=access.overdue_at,
                 kind=kind, effective_at=effective_at, detail={"from": previous, "to": kind},
@@ -222,7 +225,7 @@ def confirm_payment(db: Session, tenant_id: int, payment_id: int, actor_id: User
     subscription.period_end = end
     subscription.state = "paid"
     subscription.lifecycle_enabled = True
-    if tenant.status_since is not None:
+    if tenant.status in LIFECYCLE_DAYS and tenant.status_since is not None:
         tenant.status, tenant.status_since = "active", None
     if recovery is not None:
         recovery.status = "completed"
@@ -305,7 +308,7 @@ def change_workspace_state(db: Session, tenant_id: int, actor_id: UserId, reason
         return before
     record_lifecycle(db, tenant, before, now)
     tenant.status = "active" if status == "automatic" else status
-    tenant.status_since = now if status in LIFECYCLE_DAYS and suspended is None else None
+    tenant.status_since = now if status != "automatic" and suspended is None else None
     after = workspace_access(tenant, subscription, now)
     if status == "terminated":
         record_lifecycle(db, tenant, after, now)

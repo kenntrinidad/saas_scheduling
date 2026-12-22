@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { API_BASE } from "@/lib/api-base";
 import { useAccount } from "@/components/AuthGuard";
+import { accessLabels } from "@/lib/subscriptions";
 
 const links = [
   ["/", "Dashboard"],
@@ -192,6 +193,7 @@ function NavigationLinks({
 }) {
   const account = useAccount();
   const availableLinks: (readonly [string, string])[] = [...links];
+  const subscriptionStatus = account?.workspace_access?.state;
   if (account?.is_owner) availableLinks.push(["/billing", "Subscription billing"]);
   if (account?.is_platform_admin) availableLinks.push(["/admin", "Platform Admin"]);
   return (
@@ -211,7 +213,12 @@ function NavigationLinks({
                 : "text-gray-700 hover:bg-gray-100"
             }`}
           >
-            <span>{label}</span>
+            <span>
+              {label}
+              {href === "/billing" && subscriptionStatus && (
+                <span className="block text-xs text-teal-800">{accessLabels[subscriptionStatus] ?? subscriptionStatus}</span>
+              )}
+            </span>
             {showBadge && (
               <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold text-white">
                 {pendingCount}
