@@ -29,8 +29,10 @@ export default function Sidebar() {
   const pageTitle =
     links.find(([href]) => href === pathname)?.[1] ?? "Scheduling";
 
-  // Load pending booking request count
+  // Only owners can review incoming booking requests.
+  const isOwner = useAccount()?.is_owner;
   useEffect(() => {
+    if (!isOwner) return;
     const token = localStorage.getItem("token");
     if (!token) return;
 
@@ -53,7 +55,7 @@ export default function Sidebar() {
     return () => {
       cancelled = true;
     };
-  }, [pathname]);
+  }, [pathname, isOwner]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -192,9 +194,9 @@ function NavigationLinks({
   onNavigate?: () => void;
 }) {
   const account = useAccount();
-  const availableLinks: (readonly [string, string])[] = [...links];
+  const availableLinks: (readonly [string, string])[] = links.filter(([href]) => href !== "/booking-requests" || account?.is_owner);
   const subscriptionStatus = account?.workspace_access?.state;
-  if (account?.is_owner) availableLinks.push(["/billing", "Subscription billing"]);
+  if (account?.is_owner) availableLinks.push(["/profile", "Account settings"], ["/billing", "Subscription billing"]);
   if (account?.is_platform_admin) availableLinks.push(["/admin", "Platform Admin"]);
   return (
     <nav aria-label="Main navigation" className="flex-1 space-y-1">

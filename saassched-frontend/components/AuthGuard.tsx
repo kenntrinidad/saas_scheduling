@@ -22,7 +22,7 @@ export default function AuthGuard({
   mode = "workspace",
 }: {
   children: ReactNode;
-  mode?: "workspace" | "billing" | "admin";
+  mode?: "workspace" | "billing" | "admin" | "profile";
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -81,10 +81,12 @@ export default function AuthGuard({
   }
 
   const allowed = mode === "admin" ? account.is_platform_admin
+    : mode === "profile" ? account.is_owner || account.is_platform_admin
     : mode === "billing" ? account.is_owner && account.workspace !== null
     : account.workspace_access?.allowed;
   if (!allowed) {
     const message = mode === "admin" ? "Platform administrator access is required."
+      : mode === "profile" ? "Owner or platform administrator access is required."
       : mode === "billing" ? "Only the business owner can manage billing."
       : account.is_owner || (!account.workspace && account.is_platform_admin) ? "Opening your account…"
       : "Scheduling is unavailable. Contact your business owner.";

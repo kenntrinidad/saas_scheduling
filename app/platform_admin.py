@@ -4,7 +4,7 @@ import argparse
 from getpass import getpass
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -15,23 +15,36 @@ from app.core.security import hash_password, verify_password
 from app.core.user_layout import match_existing_user_layout
 from app.crud.user import get_user_by_email
 from app.models.subscription import PlatformAdmin
+from app.models.tenant import Tenant
 from app.models.user import User
-from app.schemas.user import OwnerRegistration
+from app.schemas.user import MobileNumber, NewPassword
 
 
-def grant_admin(email: str, new_password: str | None = None) -> bool:
+def grant_admin(email: str, new_password: str | None = None, mobile_number: str | None = None) -> bool:
     with Session(engine) as db, db.begin():
         user = get_user_by_email(db, email)
         if new_password is not None:
             if user is not None:
                 raise ValueError("Account already exists. Grant access without --create-account.")
-            user = User(email=email, hashed_password=hash_password(new_password))
+            user = User(email=email, hashed_password=hash_password(new_password), mobile_number=mobile_number)
             db.add(user)
             db.flush()
         if user is None or not user.is_active:
             raise ValueError("No active account matches that email")
         result = db.execute(insert(PlatformAdmin.__table__).values(user_id=user.id).on_conflict_do_nothing())
         return result.rowcount == 1
+
+
+def enroll_mobile(email: str, mobile_number: str) -> None:
+    with Session(engine) as db, db.begin():
+        user = db.scalar(select(User).where(User.email == email).with_for_update())
+        if not user or not user.is_active:
+            raise ValueError("No active account matches that email")
+        if db.get(PlatformAdmin, user.id) is None and not db.scalar(select(Tenant.id).where(Tenant.owner_id == user.id)):
+            raise ValueError("The account is not a workspace owner or platform administrator")
+        user.mobile_number = mobile_number
+        user.session_version += 1
+        user.sms_sent_at = None
 
 
 def check_admin_account(email: str) -> None:
@@ -108,18 +121,30 @@ def connection_failure_message(error: OperationalError) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email")
+    parser.add_argument("--mobile", help="Mobile number for a new account or verified support enrollment")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--create-account", action="store_true", help="Create a standalone admin account with a prompted password")
     mode.add_argument("--check-connection", action="store_true", help="Check the deployed database without making changes")
     mode.add_argument("--check-account", action="store_true", help="Check the admin role and password without changing the account")
+    mode.add_argument("--enroll-mobile", action="store_true", help="Set the mobile number of an identity-verified owner or admin")
     parser.add_argument("--existing-schema", action="store_true", help="Use a migrated database without running migrations or updating the billing plan")
     args = parser.parse_args()
     email = None
+    mobile = None
     if not args.check_connection:
         try:
             email = TypeAdapter(EmailStr).validate_python(args.email)
         except ValidationError:
             parser.error("--email must be a valid email address")
+    if args.mobile:
+        if not (args.create_account or args.enroll_mobile):
+            parser.error("--mobile requires --create-account or --enroll-mobile")
+        try:
+            mobile = TypeAdapter(MobileNumber).validate_python(args.mobile)
+        except ValidationError:
+            parser.error("--mobile must be a valid phone number with country code")
+    if args.enroll_mobile and not mobile:
+        parser.error("--enroll-mobile requires --mobile")
 
     try:
         if args.existing_schema or args.check_connection or args.check_account:
@@ -145,7 +170,7 @@ def main() -> None:
             if password != getpass("Repeat the password: "):
                 parser.error("Passwords do not match")
             try:
-                OwnerRegistration(email=email, password=password)
+                TypeAdapter(NewPassword).validate_python(password)
             except ValidationError:
                 parser.error("Password must be at least 8 characters and no more than 72 bytes")
 
@@ -153,7 +178,11 @@ def main() -> None:
             with engine.begin() as connection:
                 initialize_platform(connection)
 
-        granted = grant_admin(email, password)
+        if args.enroll_mobile:
+            enroll_mobile(email, mobile)
+            print("Mobile number updated. Existing sessions have been revoked.")
+            return
+        granted = grant_admin(email, password, mobile)
     except ValueError as error:
         parser.exit(1, f"{error}\n")
     except IntegrityError as error:

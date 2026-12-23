@@ -29,10 +29,17 @@ class EarningsSummary(BaseModel):
     week: Decimal
     month: Decimal
 
+class BookingRequestSummary(BaseModel):
+    pending: int
+    today: int
+    week: int
+    month: int
+
 class DashboardSummaryOut(BaseModel):
     staff: StaffSummary
     appointments: AppointmentSummary
     earnings: EarningsSummary
+    booking_requests: BookingRequestSummary | None = None
 
 class DashboardEarningsOut(BaseModel):
     start_date: date

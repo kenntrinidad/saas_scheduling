@@ -17,7 +17,7 @@ pytest tests/test_client.py -v
 netstat -ano | findstr :8000
 
 # Sample Curl
-curl.exe -X POST "http://127.0.0.1:8000/api/v1/auth/register" -H "Content-Type: application/json" -d '{\"email\":\"trinidad@example.com\",\"full_name\":\"rstrinidad\",\"password\":\"12345678\"}'
+curl.exe -X POST "http://127.0.0.1:8000/api/v1/auth/register" -H "Content-Type: application/json" -d '{\"email\":\"trinidad@example.com\",\"full_name\":\"rstrinidad\",\"password\":\"12345678\",\"mobile_number\":\"+639171234567\"}'
 
 curl.exe -X POST "http://127.0.0.1:8000/api/v1/auth/login" -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=password&username=trinidad@example.com&password=12345678"
 
@@ -177,7 +177,7 @@ pytest tests/test_booking.py -v
 ## Auth Model
 
 - From the sign-in page, choose **Create a business account**. The API accepts
-  `business_name`, `email`, and `password` at `POST /api/v1/auth/register`.
+  `business_name`, `email`, `mobile_number`, and `password` at `POST /api/v1/auth/register`.
   Signup creates the first owner and a dedicated PostgreSQL schema in one
   transaction. User accounts and workspace memberships live in `public`.
 - The backend resolves the workspace from the signed-in account and qualifies
@@ -191,6 +191,30 @@ pytest tests/test_booking.py -v
 - JWT bearer tokens, 60-minute expiry by default.
 - `get_current_owner` dependency enforces owner-only actions (creating staff
   profiles, services, staff schedules).
+
+### Account settings and SMS sign-in
+
+Owners can edit their business name, sign-in email, and mobile number in
+**Account settings**. Platform administrators can edit their own email and mobile number.
+Existing sessions require a fresh sign-in after the upgrade. Changes to an email,
+mobile number, or password also revoke the account's prior sessions.
+
+To roll out SMS verification, keep `SMS_OTP_REQUIRED=false` while existing
+owners and admins add their mobile numbers. For a verified owner or admin who
+needs support enrollment or recovery, confirm identity and number ownership
+before running this command against the intended database:
+
+```powershell
+python -m app.platform_admin --enroll-mobile --email owner@example.com --mobile +639171234567
+```
+
+Configure the backend secrets `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
+`TWILIO_VERIFY_SERVICE_SID` from your [Twilio Verify service](https://www.twilio.com/docs/verify/api).
+Enable SMS for the countries your users are in and configure Verify's rate
+limits and fraud protection. Then set `SMS_OTP_REQUIRED=true` and restart the API.
+Owner and admin sign-ins require an approved SMS code before the API issues an
+access token. Accounts without a number need support enrollment once enforcement
+is on. Mobile changes from Account settings require an SMS code sent to the new number.
 
 ### SaaS subscriptions and Platform Admin
 

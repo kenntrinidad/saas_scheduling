@@ -130,6 +130,7 @@ function AdminContent() {
             {account?.workspace_access?.allowed && <Link href="/" className={linkStyle}>Workspace</Link>}
             {account?.is_owner && <Link href="/billing" className={linkStyle}>My billing</Link>}
             <SignOut className={linkStyle} />
+            <Link href="/profile" className={linkStyle}>Account settings</Link>
           </nav>
         </header>
 

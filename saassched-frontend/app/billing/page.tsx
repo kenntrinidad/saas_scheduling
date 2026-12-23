@@ -146,6 +146,7 @@ function BillingContent() {
             {billing?.access.allowed && <Link href="/">Workspace</Link>}
             {account?.is_platform_admin && <Link href="/admin">Platform Admin</Link>}
             <SignOut className="underline" />
+            <Link href="/profile" className="underline">Account settings</Link>
           </nav>
         </header>
         {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-emerald-900">{notice}</p>}

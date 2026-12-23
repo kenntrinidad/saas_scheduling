@@ -82,7 +82,7 @@ def login(app, email):
 def enroll(app, name):
     email = f"{name.lower()}@example.com"
     account = call(app, "POST", "/auth/register", 201, body={
-        "email": email, "business_name": name, "password": PASSWORD,
+        "email": email, "business_name": name, "password": PASSWORD, "mobile_number": "09171234567",
     })
     return account["workspace"], login(app, email)
 
@@ -239,9 +239,20 @@ def test_platform_billing_lifecycle(monkeypatch):
         "full_name": "Booking for First", "phone": "01234", "preferred_time": "2030-01-01T09:00:00+08:00",
         "notes": "=1+1",
     })
+    assert call(app, "GET", "/dashboard/summary", 200, token=owner)["booking_requests"] == {
+        "pending": 1, "today": 1, "week": 1, "month": 1,
+    }
+    assert call(app, "GET", "/dashboard/summary", 200, token=staff)["booking_requests"] is None
+    call(app, "GET", "/auth/profile", 403, token=staff)
+    with monkeypatch.context() as enabled_sms:
+        enabled_sms.setattr(settings, "SMS_OTP_REQUIRED", True)
+        assert login(app, "staff@example.com")
     approve = f"/booking-requests/{booking['id']}/approve"
     call(app, "POST", approve, 403, token=staff)
     assert call(app, "POST", approve, 200, token=owner)["status"] == "approved"
+    assert call(app, "GET", "/dashboard/summary", 200, token=owner)["booking_requests"] == {
+        "pending": 0, "today": 1, "week": 1, "month": 1,
+    }
     call(app, "POST", approve, 409, token=owner)
     clients = call(app, "GET", "/clients", 200, token=owner)
     assert [client["full_name"] for client in clients] == ["Booking for First"]
@@ -462,3 +473,64 @@ def test_platform_billing_lifecycle(monkeypatch):
     assert not inspect(engine).has_schema(first_schema)
     assert inspect(engine).has_schema(second_schema)
     assert call(app, "GET", "/billing", 200, token=owner)["access"]["state"] == "terminated"
+
+    # Verify the owner and administrator OTP flows without sending live SMS.
+    from app.platform_admin import enroll_mobile
+    from app.services import sms_verification
+
+    profile = call(app, "GET", "/auth/profile", 200, token=other)
+    assert profile["mobile_number"] == "+639171234567"
+    call(app, "PATCH", "/auth/profile", 409, token=other, body={
+        **profile, "email": "first@example.com", "current_password": PASSWORD,
+    })
+    new_profile = {**profile, "email": "updated@example.com", "business_name": "Renamed",
+                   "current_password": PASSWORD}
+    assert call(app, "PATCH", "/auth/profile", 200, token=other, body=new_profile)["business_name"] == "Renamed"
+    call(app, "GET", "/auth/me", 401, token=other)
+    other = login(app, "updated@example.com")
+    assert call(app, "GET", "/auth/me", 200, token=other)["workspace"]["slug"] == second["slug"]
+
+    sent_codes = {}
+    def provider(resource, fields):
+        if resource == "Verifications":
+            sid = str(len(sent_codes) + 1)
+            sent_codes[sid] = fields["To"]
+            return {"status": "pending", "sid": sid}
+        if fields["Code"] == "123456" and sent_codes.get(fields["VerificationSid"]):
+            number = sent_codes.pop(fields["VerificationSid"])
+            return {"status": "approved", "to": number}
+        return {}
+
+    monkeypatch.setattr(sms_verification, "_provider_request", provider)
+    monkeypatch.setattr(settings, "SMS_OTP_REQUIRED", True)
+    call(app, "GET", "/auth/me", 401, token=other)
+    admin_credentials = {"username": "admin@example.com", "password": PASSWORD}
+    owner_credentials = {"username": "updated@example.com", "password": PASSWORD}
+    call(app, "POST", "/auth/login", 403, form=True, body=admin_credentials)
+    enroll_mobile("admin@example.com", "+639181234567")
+    challenge = call(app, "POST", "/auth/login", 200, form=True, body=owner_credentials)
+    assert "access_token" not in challenge
+    call(app, "GET", "/auth/me", 401, token=challenge["challenge"])
+    call(app, "POST", "/auth/login", 429, form=True, body=owner_credentials)
+    attempt = {"challenge": challenge["challenge"], "code": "123456"}
+    call(app, "POST", "/auth/login/verify", 400, body={**attempt, "code": "000000"})
+    other = call(app, "POST", "/auth/login/verify", 200, body=attempt)["access_token"]
+    call(app, "POST", "/auth/login/verify", 400, body=attempt)
+    call(app, "GET", "/auth/profile", 200, token=other)
+    admin_challenge = call(app, "POST", "/auth/login", 200, form=True, body=admin_credentials)
+    admin = call(app, "POST", "/auth/login/verify", 200, body={
+        "challenge": admin_challenge["challenge"], "code": "123456",
+    })["access_token"]
+    call(app, "GET", "/admin/workspaces", 200, token=admin)
+
+    with Session(engine) as db, db.begin():
+        db.query(User).filter_by(email="updated@example.com").one().sms_sent_at = None
+    changed_phone = {**new_profile, "mobile_number": "+639191234567"}
+    challenge = call(app, "PATCH", "/auth/profile", 200, token=other, body=changed_phone)
+    assert call(app, "GET", "/auth/profile", 200, token=other)["mobile_number"] == "+639171234567"
+    attempt = {"challenge": challenge["challenge"], "code": "123456"}
+    call(app, "POST", "/auth/login/verify", 400, body=attempt)
+    updated = call(app, "PATCH", "/auth/profile", 200, token=other,
+                   body={**changed_phone, "verification": attempt})
+    assert updated["mobile_number"] == changed_phone["mobile_number"]
+    call(app, "GET", "/auth/profile", 401, token=other)

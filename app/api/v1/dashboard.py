@@ -1,11 +1,12 @@
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_workspace_db, get_current_user
+from app.api.deps import get_workspace_db, get_current_user, get_current_tenant
+from app.crud.booking_request import summarize_booking_requests
 from app.crud import dashboard as dashboard_crud
 from app.schemas.dashboard import DashboardSummaryOut, DashboardEarningsOut
 
@@ -30,7 +31,11 @@ def _month_bounds(today: date) -> tuple[date, date]:
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummaryOut)
-def dashboard_summary(db: Session = Depends(get_workspace_db), current_user=Depends(get_current_user)):
+def dashboard_summary(
+    db: Session = Depends(get_workspace_db),
+    current_user=Depends(get_current_user),
+    tenant=Depends(get_current_tenant),
+):
     started_at = perf_counter()
     today = date.today()  # TODO: use Asia/Manila-aware "today" once timezone handling is added project-wide
     week_start, week_end = _week_bounds(today)
@@ -47,6 +52,18 @@ def dashboard_summary(db: Session = Depends(get_workspace_db), current_user=Depe
     )
 
     response = DashboardSummaryOut(staff=staff_summary, appointments=appointments_summary, earnings=earnings_summary)
+    if tenant.owner_id == current_user.id:
+        # Public bookings already use Philippine local time (UTC+08:00).
+        local_time = timezone(timedelta(hours=8))
+        local_today = datetime.now(local_time).date()
+        periods = {"today": (local_today, local_today), "week": _week_bounds(local_today),
+                   "month": _month_bounds(local_today)}
+        bounds = {
+            label: (datetime.combine(start, time.min, local_time),
+                    datetime.combine(end + timedelta(days=1), time.min, local_time))
+            for label, (start, end) in periods.items()
+        }
+        response.booking_requests = summarize_booking_requests(db, bounds)
     logger.info("Dashboard summary calculated in %.1f ms", (perf_counter() - started_at) * 1000)
     return response
 

@@ -1,6 +1,6 @@
 # app/crud/booking_request.py
 from datetime import datetime, timezone
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -8,6 +8,19 @@ from app.models.client import Client
 from app.models.booking_request import BookingRequest, BookingRequestStatus
 from app.models.user import UserId
 from app.schemas.booking_request import BookingRequestCreate
+from app.schemas.dashboard import BookingRequestSummary
+
+
+def summarize_booking_requests(
+    db: Session, bounds: dict[str, tuple[datetime, datetime]],
+) -> BookingRequestSummary:
+    count = func.count()
+    created = BookingRequest.created_at
+    periods = [count.filter(created >= start, created < end).label(name)
+               for name, (start, end) in bounds.items()]
+    pending = count.filter(BookingRequest.status == BookingRequestStatus.pending).label("pending")
+    result = db.execute(select(pending, *periods)).mappings().one()
+    return BookingRequestSummary(**result)
 
 def create_booking_request(
         db: Session,

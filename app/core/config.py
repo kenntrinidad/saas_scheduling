@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pydantic import AnyHttpUrl, EmailStr, Field, StringConstraints, field_validator
+from pydantic import AnyHttpUrl, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 from pydantic_settings import BaseSettings
 from typing import Annotated
 
@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    SMS_OTP_REQUIRED: bool = False
+    TWILIO_ACCOUNT_SID: str | None = None
+    TWILIO_AUTH_TOKEN: SecretStr | None = None
+    TWILIO_VERIFY_SERVICE_SID: Annotated[str, StringConstraints(pattern=r"^VA[0-9a-fA-F]{32}$")] | None = None
 
     DATABASE_URL: str
     ADDITIONAL_FRONTEND_ORIGINS: str = ""
@@ -26,6 +30,12 @@ class Settings(BaseSettings):
     SAAS_SMTP_USERNAME: str | None = None
     SAAS_SMTP_PASSWORD: str | None = None
     SAAS_DELETION_RETENTION_DAYS: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_sms_settings(self):
+        if self.SMS_OTP_REQUIRED and not all((self.TWILIO_ACCOUNT_SID, self.TWILIO_AUTH_TOKEN, self.TWILIO_VERIFY_SERVICE_SID)):
+            raise ValueError("SMS_OTP_REQUIRED needs Twilio Verify credentials")
+        return self
 
     @field_validator("SAAS_REMINDER_DAYS")
     @classmethod

@@ -3,16 +3,23 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { API_BASE } from "@/lib/api-base";
+import { requestAuth, type SmsChallenge } from "@/lib/account";
+
+const inputStyle = "w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [registering, setRegistering] = useState(false);
   const [businessName, setBusinessName] = useState("");
+  const [mobileNumber, setMobileNumber] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState<SmsChallenge | null>(null);
+  const [code, setCode] = useState("");
+  const [afterLogin, setAfterLogin] = useState("/");
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,16 +27,20 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      if (registering) {
-        const registration = await fetch(`${API_BASE}/auth/register`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ business_name: businessName, email, password }),
+      if (challenge) {
+        const data = await requestAuth<{ access_token: string }>("/login/verify", {
+          challenge: challenge.challenge, code,
         });
-        if (!registration.ok) {
-          const data = await registration.json();
-          throw new Error(typeof data.detail === "string" ? data.detail : "Check your business name, email, and password.");
-        }
+        localStorage.setItem("token", data.access_token);
+        router.replace(afterLogin);
+        return;
+      }
+
+      if (registering) {
+        await requestAuth("/register", {
+          business_name: businessName, email, password, mobile_number: mobileNumber,
+        });
+        setAfterLogin("/billing");
         setRegistering(false);
       }
 
@@ -45,15 +56,19 @@ export default function LoginPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Login failed");
+        throw new Error(typeof data.detail === "string" ? data.detail : "Sign-in failed.");
       }
 
-      // Save the token
+      if (data.challenge) {
+        setChallenge(data);
+        setPassword("");
+        return;
+      }
       localStorage.setItem("token", data.access_token);
 
-      router.replace(registering ? "/billing" : "/");
-    } catch (err: any) {
-      setError(err.message || "Something went wrong");
+      router.replace(registering ? "/billing" : afterLogin);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setLoading(false);
     }
@@ -111,7 +126,7 @@ export default function LoginPage() {
           <div className="w-full max-w-md">
             <div className="mb-6">
               <h2 className="text-3xl font-bold text-gray-900">
-                {registering ? "Create your business workspace" : "Sign in to continue"}
+                {challenge ? "Verify your sign-in" : registering ? "Create your business workspace" : "Sign in to continue"}
               </h2>
             </div>
 
@@ -121,6 +136,24 @@ export default function LoginPage() {
               </div>
             )}
 
+            {challenge ? (
+              <form onSubmit={handleLogin} className="space-y-4">
+                <p className="text-sm text-slate-700">Enter the SMS code sent to your mobile number ending in {challenge.mobile_ending}.</p>
+                <label className="block text-sm font-medium text-slate-700">
+                  Verification code
+                  <input className={`mt-1 ${inputStyle}`} autoComplete="one-time-code" inputMode="numeric"
+                    pattern="[0-9]{4,10}" required value={code} onChange={(e) => setCode(e.target.value)} />
+                </label>
+                <button className="w-full rounded-lg bg-blue-600 py-2.5 font-medium text-white disabled:opacity-50" disabled={loading}>
+                  {loading ? "Verifying…" : "Verify and sign in"}
+                </button>
+                <button type="button" disabled={loading} className="text-sm text-blue-700 underline" onClick={() => {
+                  setChallenge(null);
+                  setCode("");
+                  setError("");
+                }}>Return to sign-in to request another code</button>
+              </form>
+            ) : <>
             <form onSubmit={handleLogin} className="space-y-4">
               {registering && (
                 <div>
@@ -134,10 +167,16 @@ export default function LoginPage() {
                     maxLength={200}
                     value={businessName}
                     onChange={(e) => setBusinessName(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className={inputStyle}
                   />
                 </div>
               )}
+              {registering && <label className="block text-sm font-medium text-gray-700">
+                Mobile number
+                <input type="tel" autoComplete="tel" required value={mobileNumber}
+                  onChange={(e) => setMobileNumber(e.target.value)} className={`mt-1 ${inputStyle}`} placeholder="+639171234567" />
+                <span className="mt-1 block text-xs text-slate-600">Use a number you own. By creating an account, you agree to receive sign-in codes by SMS.</span>
+              </label>}
               <div>
                 <label htmlFor="email" className="mb-1 block text-sm font-medium text-gray-700">
                   Email
@@ -148,7 +187,8 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className={inputStyle}
+                  autoComplete="username"
                   placeholder="owner@example.com"
                 />
               </div>
@@ -166,7 +206,7 @@ export default function LoginPage() {
                     autoComplete={registering ? "new-password" : "current-password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 px-4 py-2.5 pr-12 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className={`${inputStyle} pr-16`}
                     placeholder="••••••••"
                   />
                   <button
@@ -193,12 +233,14 @@ export default function LoginPage() {
               disabled={loading}
               onClick={() => {
                 setRegistering((value) => !value);
+                setAfterLogin("/");
                 setError("");
               }}
               className="mt-4 text-sm font-medium text-blue-700 hover:underline"
             >
               {registering ? "Already have an account? Sign in" : "Create a business account"}
             </button>
+            </>}
           </div>
         </section>
       </div>

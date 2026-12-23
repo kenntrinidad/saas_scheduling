@@ -31,6 +31,7 @@ export interface DashboardSummary {
   staff: StaffSummary;
   appointments: AppointmentSummary;
   earnings: EarningsSummary;
+  booking_requests?: { pending: number; today: number; week: number; month: number } | null;
 }
 
 export interface DashboardEarnings {

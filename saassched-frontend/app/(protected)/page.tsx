@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { dashboardApi } from "./dashboard.api";
 import type { DashboardSummary, DashboardEarnings, SystemStatus } from "./dashboard.types";
 
@@ -68,10 +69,13 @@ function DashboardSkeleton() {
   );
 }
 
-function PeriodBreakdown({ title, today, week, month }: { title: string; today: string | number; week: string | number; month: string | number }) {
+function PeriodBreakdown({ title, today, week, month, action }: { title: string; today: string | number; week: string | number; month: string | number; action?: React.ReactNode }) {
   return (
     <div className="bg-white rounded-xl border border-neutral-200 p-5">
-      <p className="text-sm font-semibold text-neutral-800 mb-3">{title}</p>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-neutral-800">{title}</p>
+        {action}
+      </div>
       <div className="grid grid-cols-3 divide-x divide-neutral-100 text-center">
         <div>
           <p className="text-xs text-neutral-400">Today</p>
@@ -108,11 +112,12 @@ export default function DashboardPage() {
   }, []);
 
   const loadSummary = useCallback(() => {
-    setSummaryLoading(true);
-    setSummaryError(null);
     dashboardApi
       .getSummary()
-      .then(setSummary)
+      .then((data) => {
+        setSummary(data);
+        setSummaryError(null);
+      })
       .catch(() => setSummaryError("Unable to load dashboard data."))
       .finally(() => setSummaryLoading(false));
   }, []);
@@ -153,7 +158,11 @@ export default function DashboardPage() {
           <div className="flex flex-col items-center justify-center h-48 text-center gap-3">
             <p className="text-sm text-red-600">{summaryError}</p>
             <button
-              onClick={loadSummary}
+              onClick={() => {
+                setSummaryLoading(true);
+                setSummaryError(null);
+                loadSummary();
+              }}
               className="px-4 py-1.5 rounded-lg text-sm font-medium border border-neutral-300 text-neutral-700 hover:bg-neutral-50"
             >
               Retry
@@ -179,6 +188,14 @@ export default function DashboardPage() {
               week={summary.staff.week.unique_available}
               month={summary.staff.month.unique_available}
             />
+
+            {summary.booking_requests && <PeriodBreakdown
+              title="Booking requests received"
+              {...summary.booking_requests}
+              action={<Link href="/booking-requests" className="text-sm font-medium text-teal-800 underline">
+                Review requests ({summary.booking_requests.pending} pending)
+              </Link>}
+            />}
 
             {/* Confirmed Appointments breakdown */}
             <PeriodBreakdown
