@@ -21,6 +21,8 @@ const links = [
 export default function Sidebar() {
   const router = useRouter();
   const pathname = usePathname();
+  const account = useAccount();
+  const businessName = account?.workspace?.name;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -30,7 +32,7 @@ export default function Sidebar() {
     links.find(([href]) => href === pathname)?.[1] ?? "Scheduling";
 
   // Only owners can review incoming booking requests.
-  const isOwner = useAccount()?.is_owner;
+  const isOwner = account?.is_owner;
   useEffect(() => {
     if (!isOwner) return;
     const token = localStorage.getItem("token");
@@ -61,6 +63,10 @@ export default function Sidebar() {
     if (!drawerOpen) return;
     const menuButton = menuButtonRef.current;
     closeButtonRef.current?.focus();
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setDrawerOpen(false);
+    };
     const handleDrawerKeys = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDrawerOpen(false);
       if (event.key !== "Tab") return;
@@ -79,9 +85,11 @@ export default function Sidebar() {
       }
     };
     window.addEventListener("keydown", handleDrawerKeys);
+    desktop.addEventListener("change", closeOnDesktop);
     return () => {
       window.removeEventListener("keydown", handleDrawerKeys);
-      menuButton?.focus();
+      desktop.removeEventListener("change", closeOnDesktop);
+      if (!desktop.matches) menuButton?.focus();
     };
   }, [drawerOpen]);
 
@@ -113,67 +121,64 @@ export default function Sidebar() {
             <path d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <h1 className="truncate text-center text-base font-semibold text-gray-800">
-          {pageTitle}
-        </h1>
+        <div className="min-w-0 text-center">
+          <p className="truncate font-semibold leading-tight text-gray-900">{businessName || pageTitle}</p>
+          {businessName && <p className="truncate text-xs leading-tight text-gray-600">{pageTitle}</p>}
+        </div>
         <span aria-hidden="true" />
       </header>
 
-      {drawerOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            type="button"
-            aria-label="Close navigation menu"
-            onClick={() => setDrawerOpen(false)}
-            className="absolute inset-0 size-full bg-black/30"
-          />
-          <aside
-            ref={drawerRef}
-            id="mobile-navigation"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Main navigation"
-            className="relative flex h-full w-[min(20rem,85vw)] flex-col border-r border-gray-200 bg-white p-5 shadow-xl"
-          >
-            <div className="mb-8 flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-gray-800">
-                  Appointment and Scheduling System
-                </h2>
-                <p className="mt-1 text-sm text-gray-500">
-                  Scheduling System for Clinic, Spa, Beauty Salons and Barber
-                  Shops
-                </p>
-              </div>
-              <button
-                ref={closeButtonRef}
-                type="button"
-                aria-label="Close navigation menu"
-                onClick={() => setDrawerOpen(false)}
-                className="flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100"
-              >
-                <span aria-hidden="true" className="text-2xl leading-none">
-                  ×
-                </span>
-              </button>
+      <div
+        inert={!drawerOpen}
+        className={`fixed inset-0 z-50 md:hidden ${drawerOpen ? "" : "pointer-events-none"}`}
+      >
+        <button
+          type="button"
+          aria-label="Close navigation menu"
+          aria-hidden="true"
+          tabIndex={-1}
+          onClick={() => setDrawerOpen(false)}
+          className={`absolute inset-0 size-full bg-black/30 transition-opacity duration-200 motion-reduce:transition-none ${drawerOpen ? "opacity-100" : "opacity-0"}`}
+        />
+        <aside
+          ref={drawerRef}
+          id="mobile-navigation"
+          role="dialog"
+          aria-modal={drawerOpen}
+          aria-label="Main navigation"
+          className={`relative flex h-full w-[min(20rem,85vw)] flex-col overflow-y-auto overscroll-contain border-r border-gray-200 bg-white p-5 shadow-xl transition-transform duration-200 ease-out motion-reduce:transition-none ${drawerOpen ? "translate-x-0" : "-translate-x-full"}`}
+        >
+          <div className="mb-8 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="break-words text-lg font-bold text-gray-800">
+                {businessName || "Appointment and Scheduling"}
+              </h2>
             </div>
-            <NavigationLinks
-              pathname={pathname}
-              pendingCount={pendingCount}
-              onNavigate={() => setDrawerOpen(false)}
-            />
-            <LogoutButton onLogout={handleLogout} />
-          </aside>
-        </div>
-      )}
+            <button
+              ref={closeButtonRef}
+              type="button"
+              aria-label="Close navigation menu"
+              onClick={() => setDrawerOpen(false)}
+              className="flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100"
+            >
+              <span aria-hidden="true" className="text-2xl leading-none">
+                ×
+              </span>
+            </button>
+          </div>
+          <NavigationLinks
+            pathname={pathname}
+            pendingCount={pendingCount}
+            onNavigate={() => setDrawerOpen(false)}
+          />
+          <LogoutButton onLogout={handleLogout} />
+        </aside>
+      </div>
 
       <aside className="hidden w-64 shrink-0 flex-col border-r border-gray-200 bg-white p-6 md:flex">
         <div className="mb-10">
-          <h1 className="text-xl font-bold text-gray-800">
-            Appointment and Scheduling System
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Scheduling System for Clinic, Spa, Beauty Salons and Barber Shops
+          <p className="break-words text-xl font-bold text-gray-800">
+            {businessName || "Appointment and Scheduling"}
           </p>
         </div>
 

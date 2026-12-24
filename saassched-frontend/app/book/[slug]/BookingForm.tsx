@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 
 import { API_BASE } from "@/lib/api-base";
+import BookingContactDetails from "@/components/BookingContactDetails";
+import type { BookingWorkspace } from "@/lib/subscriptions";
 
 const preferredTimes = Array.from({ length: 48 }, (_, index) => {
   const hour = Math.floor(index / 2);
@@ -15,7 +17,8 @@ const preferredTimes = Array.from({ length: 48 }, (_, index) => {
 
 export default function BookingForm({ slug }: { slug: string }) {
   const bookingPath = `${API_BASE}/public/${encodeURIComponent(slug)}`;
-  const [businessName, setBusinessName] = useState("");
+  const [workspace, setWorkspace] = useState<BookingWorkspace | null>(null);
+  const businessName = workspace?.name;
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -32,8 +35,7 @@ export default function BookingForm({ slug }: { slug: string }) {
       try {
         const response = await fetch(`${bookingPath}/booking`, { signal: controller.signal });
         if (!response.ok) throw new Error();
-        const workspace = await response.json();
-        setBusinessName(workspace.name);
+        setWorkspace(await response.json());
       } catch {
         if (!controller.signal.aborted) setError("This booking page is unavailable.");
       }
@@ -94,6 +96,11 @@ export default function BookingForm({ slug }: { slug: string }) {
           <p className="mt-2 text-sm leading-relaxed text-neutral-600">
             Share your preferred date, time, and service. {businessName} will review your request before confirming your visit.
           </p>
+        )}
+        {(workspace?.booking_contact_phone || workspace?.booking_contact_email) && (
+          <div className="mt-4 rounded-lg bg-teal-50 px-4 py-3">
+            <BookingContactDetails {...workspace} />
+          </div>
         )}
 
         {success && (

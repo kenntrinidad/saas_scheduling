@@ -234,7 +234,27 @@ def test_platform_billing_lifecycle(monkeypatch):
         approved, repeat = [job.result() for job in jobs]
     assert repeat["period_end"] == approved["period_end"]
     assert len(call(app, "GET", f"{p1}/audit", 200, token=admin)) == 1
-    call(app, "GET", f"{public}/booking", 200)
+    public_workspace = call(app, "GET", f"{public}/booking", 200)
+    assert public_workspace["booking_contact_phone"] is None
+    assert public_workspace["booking_contact_email"] is None
+    owner_profile = call(app, "GET", "/auth/profile", 200, token=owner)
+    profile_update = {**owner_profile, "current_password": PASSWORD}
+    contact = {"booking_contact_phone": "09181234567", "booking_contact_email": "inquiries@example.com"}
+    call(app, "PATCH", "/auth/profile", 403, token=staff, body={**profile_update, **contact})
+    call(app, "PATCH", "/auth/profile", 200, token=owner, body={**profile_update, **contact})
+    published = call(app, "GET", f"{public}/booking", 200)
+    assert published["booking_contact_phone"] == "+639181234567"
+    assert published["booking_contact_email"] == "inquiries@example.com"
+    assert "email" not in published and "mobile_number" not in published
+    assert call(app, "GET", "/auth/me", 200, token=owner)["workspace"] == published
+    unchanged = call(app, "PATCH", "/auth/profile", 200, token=owner, body={
+        "business_name": owner_profile["business_name"], "email": owner_profile["email"],
+        "mobile_number": owner_profile["mobile_number"], "current_password": PASSWORD,
+    })
+    assert unchanged["booking_contact_email"] == published["booking_contact_email"]
+    call(app, "PATCH", "/auth/profile", 200, token=owner, body=profile_update)
+    cleared = call(app, "GET", f"{public}/booking", 200)
+    assert cleared["booking_contact_phone"] is None and cleared["booking_contact_email"] is None
     booking = call(app, "POST", f"{public}/booking-requests", 201, body={
         "full_name": "Booking for First", "phone": "01234", "preferred_time": "2030-01-01T09:00:00+08:00",
         "notes": "=1+1",
@@ -263,10 +283,40 @@ def test_platform_billing_lifecycle(monkeypatch):
     service = call(app, "POST", "/services", 201, token=owner, body={
         "name": "Massage", "duration_minutes": 30, "price": 450,
     })
-    appointment = call(app, "POST", "/appointments", 201, token=owner, body={
-        "client_id": clients[0]["id"], "staff_id": profile["id"],
-        "service_ids": [service["id"]], "appointment_date": booking["preferred_time"],
+    call(app, "POST", "/staff-schedules", 201, token=owner, body={
+        "staff_id": profile["id"], "day_of_week": 1, "start_time": "09:00:00", "end_time": "10:00:00",
     })
+    availability = f"/availability?staff_id={profile['id']}&service_id={service['id']}&target_date=2030-01-01"
+    all_slots = call(app, "GET", availability, 200, token=owner)
+    assert [slot["start"] for slot in all_slots] == ["09:00:00", "09:30:00"]
+    booking_payload = {
+        "client_id": clients[0]["id"], "staff_id": profile["id"],
+        "service_ids": [service["id"]], "appointment_date": "2030-01-01T09:00:00+08:00",
+    }
+    appointment = call(app, "POST", "/appointments", 201, token=owner, body=booking_payload)
+    second_client = call(app, "POST", "/clients", 201, token=owner, body={"full_name": "Second booking client"})
+    for equivalent_time in ("2030-01-01T09:00:00+08:00", "2030-01-01T01:00:00Z"):
+        rejected = call(app, "POST", "/appointments", 409, token=owner, body={
+            **booking_payload, "client_id": second_client["id"], "appointment_date": equivalent_time,
+        })
+        assert "staff member" in rejected["detail"]
+    assert call(app, "GET", availability, 200, token=owner) == all_slots[1:]
+
+    next_slot = {**booking_payload, "appointment_date": "2030-01-01T09:30:00+08:00"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda client_id: api(app, "POST", "/appointments", token=owner,
+                                                     body={**next_slot, "client_id": client_id}),
+                                (clients[0]["id"], second_client["id"])))
+    assert sorted(status_code for status_code, _ in results) == [201, 409]
+    assert call(app, "GET", availability, 200, token=owner) == []
+
+    appointment_status = f"/appointments/{appointment['id']}/status"
+    call(app, "PATCH", appointment_status, 200, token=owner, body={"status": "cancelled"})
+    assert call(app, "GET", availability, 200, token=owner) == all_slots[:1]
+    call(app, "POST", "/appointments", 201, token=owner, body={
+        **booking_payload, "client_id": second_client["id"],
+    })
+    call(app, "PATCH", appointment_status, 409, token=owner, body={"status": "confirmed"})
     call(app, "GET", "/clients", 403, token=other)
     assert call(app, "GET", "/payments", 200, token=owner) == []
 

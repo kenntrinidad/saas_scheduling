@@ -119,6 +119,14 @@ def add_account_mobile(connection: Connection) -> None:
     """)
 
 
+def add_booking_contact(connection: Connection) -> None:
+    connection.exec_driver_sql("""
+        ALTER TABLE public.tenants
+        ADD COLUMN IF NOT EXISTS booking_contact_phone VARCHAR(16),
+        ADD COLUMN IF NOT EXISTS booking_contact_email VARCHAR(254)
+    """)
+
+
 def initialize_platform(connection: Connection) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(845773112)"))
     create_shared_tables(connection)
@@ -131,6 +139,7 @@ def initialize_platform(connection: Connection) -> None:
         ("0004_manual_lifecycle", add_manual_lifecycle),
         ("0005_manual_active_selection", restore_manual_active_selection),
         ("0006_account_mobile", add_account_mobile),
+        ("0007_booking_contact", add_booking_contact),
     ):
         if connection.scalar(select(revisions.c.revision).where(revisions.c.revision == revision)) is None:
             apply(connection)

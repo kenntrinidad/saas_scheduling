@@ -6,8 +6,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import AuthGuard, { SignOut, useAccount } from "@/components/AuthGuard";
 import { ApiError, apiFetch } from "@/lib/api";
 import type { SmsChallenge } from "@/lib/account";
+import type { BookingContact } from "@/lib/subscriptions";
 
-type Profile = { business_name: string | null; email: string; mobile_number: string | null };
+type Profile = BookingContact & { business_name: string | null; email: string; mobile_number: string | null };
 
 const input = "mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900";
 
@@ -46,6 +47,8 @@ function ProfileForm() {
         method: "PATCH",
         body: JSON.stringify({
           ...draft, current_password: password,
+          booking_contact_phone: draft.booking_contact_phone?.trim() || null,
+          booking_contact_email: draft.booking_contact_email?.trim() || null,
           verification: challenge ? { challenge: challenge.challenge, code } : undefined,
         }),
       });
@@ -106,6 +109,24 @@ function ProfileForm() {
             value={draft.mobile_number ?? ""} onChange={(e) => setDraft({ ...draft, mobile_number: e.target.value })} />
           <span className="mt-1 block text-xs text-slate-600">Use a number you own and agree to receive sign-in codes on.</span>
         </label>
+        {draft.business_name !== null && <div id="booking-contact" className="space-y-4 border-t border-slate-200 pt-4">
+          <div>
+            <h2 className="font-semibold">Public booking contact</h2>
+            <p className="mt-1 text-sm text-slate-600">Share a business phone number or email for inquiries on your public booking page. Both fields are optional.</p>
+          </div>
+          <label className="block text-sm font-medium">
+            Booking contact number
+            <input className={input} type="tel" placeholder="+639171234567"
+              value={draft.booking_contact_phone ?? ""}
+              onChange={(e) => setDraft({ ...draft, booking_contact_phone: e.target.value })} />
+          </label>
+          <label className="block text-sm font-medium">
+            Booking contact email
+            <input className={input} type="email" maxLength={254}
+              value={draft.booking_contact_email ?? ""}
+              onChange={(e) => setDraft({ ...draft, booking_contact_email: e.target.value })} />
+          </label>
+        </div>}
         <label className="block text-sm font-medium">
           Current password
           <input className={input} type="password" required autoComplete="current-password" value={password}

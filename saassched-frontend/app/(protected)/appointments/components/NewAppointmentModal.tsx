@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { Staff, Service, Client, AvailabilitySlot } from "../types";
 import { appointmentsApi } from "../api";
+import { ApiError } from "@/lib/api";
 
 interface NewAppointmentModalProps {
   open: boolean;
@@ -24,76 +25,60 @@ function formatTimeLabel(hhmmss: string): string {
   return `${hour12}:${mStr} ${period}`;
 }
 
-export function NewAppointmentModal({
-  open,
+export function NewAppointmentModal({ open, ...props }: NewAppointmentModalProps) {
+  return open ? <AppointmentForm {...props} /> : null;
+}
+
+function AppointmentForm({
   onClose,
   onCreated,
   staff,
   services,
   clients,
-}: NewAppointmentModalProps) {
+}: Omit<NewAppointmentModalProps, "open">) {
   const [clientId, setClientId] = useState<number | "">("");
   const [staffId, setStaffId] = useState<number | "">("");
   const [serviceId, setServiceId] = useState<number | "">("");
-  const [date, setDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(new Date()));
   const [notes, setNotes] = useState("");
 
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [availability, setAvailability] = useState<{ key: string; slots: AvailabilitySlot[]; error?: string } | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
-  const [loadingSlots, setLoadingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    // reset on open
-    setClientId("");
-    setStaffId("");
-    setServiceId("");
-    setNotes("");
-    setSlots([]);
-    setSelectedSlot(null);
-    setError(null);
-  }, [open]);
+  const availabilityKey = staffId && serviceId && date ? `${staffId}/${serviceId}/${date}/${refresh}` : null;
+  const current = availability?.key === availabilityKey ? availability : null;
+  const loadingSlots = availabilityKey !== null && current === null;
+  const slots = current?.slots ?? [];
 
   useEffect(() => {
-    if (!staffId || !serviceId || !date) {
-      setSlots([]);
-      return;
-    }
-    let cancelled = false;
-    setLoadingSlots(true);
-    setError(null);
+    if (!availabilityKey || !staffId || !serviceId) return;
+    const controller = new AbortController();
     appointmentsApi
-      .getAvailability({ staff_id: Number(staffId), service_id: Number(serviceId), target_date: date })
-      .then((res) => {
-        if (cancelled) return;
-        // Defensive dedupe: overlapping/duplicate StaffSchedule rows on the
-        // backend (no DELETE endpoint exists yet to clean those up) can
-        // produce the same start time twice. Collapse by `start` so the
-        // picker never shows duplicate buttons even if the data is messy.
-        const seen = new Set<string>();
-        const deduped = res.filter((slot) => {
-          if (seen.has(slot.start)) return false;
-          seen.add(slot.start);
-          return true;
-        });
-        setSlots(deduped);
+      .getAvailability({ staff_id: staffId, service_id: serviceId, target_date: date }, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          const unique = new Map(result.map((slot) => [slot.start, slot]));
+          setAvailability({ key: availabilityKey, slots: [...unique.values()] });
+        }
       })
       .catch(() => {
-        if (!cancelled) setError("Couldn't load availability. Try a different date or staff member.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingSlots(false);
+        if (!controller.signal.aborted) {
+          setAvailability({ key: availabilityKey, slots: [], error: "Couldn't load available times." });
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [staffId, serviceId, date]);
+    return () => controller.abort();
+  }, [staffId, serviceId, date, availabilityKey]);
 
-  if (!open) return null;
+  const canSubmit = clientId && staffId && serviceId && !submitting && selectedSlot !== null && slots.some((slot) => slot.start === selectedSlot);
 
-  const canSubmit = clientId && staffId && serviceId && selectedSlot && !submitting;
+  function resetTimeSelection() {
+    setSelectedSlot(null);
+    setError(null);
+    setRefresh((value) => value + 1);
+  }
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -111,8 +96,13 @@ export function NewAppointmentModal({
       });
       onCreated();
       onClose();
-    } catch (e) {
-      setError("Couldn't book that slot — it may have just been taken. Pick another time.");
+    } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 409) {
+        resetTimeSelection();
+        setError(problem.message);
+      } else {
+        setError("Couldn't save the appointment. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -144,105 +134,122 @@ export function NewAppointmentModal({
         </div>
 
         <div className="px-4 py-4 space-y-4 sm:px-6">
-          <Field label="Client">
-            <select
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value ? Number(e.target.value) : "")}
-              className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-            >
-              <option value="">Select a client</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.full_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <Field label="Service">
-            <select
-              value={serviceId}
-              onChange={(e) => setServiceId(e.target.value ? Number(e.target.value) : "")}
-              className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-            >
-              <option value="">Select a service</option>
-              {services
-                .filter((s) => s.is_active)
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} · {s.duration_minutes} min · ₱{s.price}
+          <fieldset disabled={submitting} className="space-y-4">
+            <Field label="Client">
+              <select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value ? Number(e.target.value) : "")}
+                className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+              >
+                <option value="">Select a client</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.full_name}
                   </option>
                 ))}
-            </select>
-          </Field>
+              </select>
+            </Field>
 
-          <Field label="Staff">
-            <select
-              value={staffId}
-              onChange={(e) => setStaffId(e.target.value ? Number(e.target.value) : "")}
-              className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-            >
-              <option value="">Select staff</option>
-              {staff.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.full_name}
-                </option>
-              ))}
-            </select>
-          </Field>
+            <Field label="Service">
+              <select
+                value={serviceId}
+                onChange={(e) => {
+                  setServiceId(e.target.value ? Number(e.target.value) : "");
+                  resetTimeSelection();
+                }}
+                className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+              >
+                <option value="">Select a service</option>
+                {services
+                  .filter((s) => s.is_active)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} · {s.duration_minutes} min · ₱{s.price}
+                    </option>
+                  ))}
+              </select>
+            </Field>
 
-          <Field label="Date">
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-            />
-          </Field>
+            <Field label="Staff">
+              <select
+                value={staffId}
+                onChange={(e) => {
+                  setStaffId(e.target.value ? Number(e.target.value) : "");
+                  resetTimeSelection();
+                }}
+                className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+              >
+                <option value="">Select staff</option>
+                {staff.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
-          <Field label="Available times">
-            {loadingSlots ? (
-              <p className="text-sm text-neutral-500">Loading times…</p>
-            ) : !staffId || !serviceId ? (
-              <p className="text-sm text-neutral-400">Pick a service and staff member first.</p>
-            ) : slots.length === 0 ? (
-              <p className="text-sm text-neutral-500">No open slots on this date.</p>
-            ) : (
-              <div className="grid grid-cols-3 gap-2">
-                {slots.map((slot) => {
-                  const active = selectedSlot === slot.start;
-                  return (
-                    <button
-                      key={slot.start}
-                      onClick={() => setSelectedSlot(slot.start)}
-                      className={`min-h-11 rounded-lg border px-2 py-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55] ${
-                        active
-                          ? "bg-[#1D5F55] border-[#1D5F55] text-white"
-                          : "border-neutral-300 text-neutral-700 hover:border-[#1D5F55]"
-                      }`}
-                    >
-                      {formatTimeLabel(slot.start)}
-                    </button>
-                  );
-                })} 
-              </div>
-            )}
-          </Field>
+            <Field label="Date">
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  resetTimeSelection();
+                }}
+                className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+              />
+            </Field>
 
-          <Field label="Notes (optional)">
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={2}
-              className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
-              placeholder="Anything staff should know before the appointment"
-            />
-            <span className="block text-xs text-amber-700 mt-1">
-              Not saved yet — the backend's appointment model doesn't store notes.
-            </span>
-          </Field>
+            <Field label="Available times">
+              {loadingSlots ? (
+                <p className="text-sm text-neutral-500">Loading times…</p>
+              ) : !staffId || !serviceId ? (
+                <p className="text-sm text-neutral-400">Pick a service and staff member first.</p>
+              ) : current?.error ? (
+                <button type="button" onClick={resetTimeSelection} className="text-sm text-red-700 underline">
+                  {current.error} Retry
+                </button>
+              ) : !date ? (
+                <p className="text-sm text-neutral-500">Select a date to see available times.</p>
+              ) : slots.length === 0 ? (
+                <p className="text-sm text-neutral-500">No open slots on this date.</p>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {slots.map((slot) => {
+                    const active = selectedSlot === slot.start;
+                    return (
+                      <button
+                        key={slot.start}
+                        onClick={() => setSelectedSlot(slot.start)}
+                        className={`min-h-11 rounded-lg border px-2 py-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55] ${
+                          active
+                            ? "bg-[#1D5F55] border-[#1D5F55] text-white"
+                            : "border-neutral-300 text-neutral-700 hover:border-[#1D5F55]"
+                        }`}
+                      >
+                        {formatTimeLabel(slot.start)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Field>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+            <Field label="Notes (optional)">
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={2}
+                className="w-full rounded-lg border border-neutral-300 bg-white text-neutral-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1D5F55]"
+                placeholder="Anything staff should know before the appointment"
+              />
+              <span className="block text-xs text-amber-700 mt-1">
+                Notes aren&apos;t saved yet.
+              </span>
+            </Field>
+          </fieldset>
+
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>
 
         <div className="px-6 py-4 border-t border-neutral-200 flex justify-end gap-2">

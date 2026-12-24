@@ -27,6 +27,7 @@ def book_appointment(
     db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
+    # The workspace write session holds the tenant lock until the appointment commits.
     try:
         return create_appointment(
             db,
@@ -46,7 +47,10 @@ def update_status(
     db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_user),
 ):
-    appointment = appointment_crud.update_appointment_status(db, appointment_id, status_in.status)
+    try:
+        appointment = appointment_crud.update_appointment_status(db, appointment_id, status_in.status)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     if appointment is None:
         raise HTTPException(status_code=404, detail="Appointment not found")
     return appointment

@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-import { API_BASE } from "@/lib/api-base";
+import { ApiError, apiFetch } from "@/lib/api";
+import { useAccount } from "@/components/AuthGuard";
+import BookingContactDetails from "@/components/BookingContactDetails";
 
 type RequestStatus = "pending" | "approved" | "rejected";
 
@@ -18,81 +21,43 @@ interface BookingRequest {
   created_at?: string | null;
 }
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("token");
-}
-
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
-  if (res.status === 401) {
-    localStorage.removeItem("token");
-    window.location.href = "/login";
-    throw new Error("Session expired");
-  }
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(body || `Request failed (${res.status})`);
-  }
-  if (res.status === 204) return undefined as T;
-  return res.json();
-}
-
 export default function BookingRequestsPage() {
+  const router = useRouter();
   const [items, setItems] = useState<BookingRequest[]>([]);
   const [status, setStatus] = useState<RequestStatus | "">("pending");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actingId, setActingId] = useState<number | null>(null);
-  const [bookingSlug, setBookingSlug] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const workspace = useAccount()?.workspace;
 
-  useEffect(() => {
-    apiFetch<{ workspace: { slug: string } }>("/auth/me")
-      .then((account) => setBookingSlug(account.workspace.slug))
-      .catch(() => setBookingSlug(null));
-  }, []);
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    const qs = status ? `?status=${status}` : "";
-    apiFetch<BookingRequest[]>(`/booking-requests${qs}`)
-      .then(setItems)
-      .catch((e) => setError(e.message || "Failed to load requests"))
-      .finally(() => setLoading(false));
-  }, [status]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  async function handleApprove(id: number) {
-    setActingId(id);
-    try {
-      await apiFetch(`/booking-requests/${id}/approve`, { method: "POST" });
-      load();
-    } catch (e: any) {
-      setError(e.message || "Approve failed");
-    } finally {
-      setActingId(null);
+  const reportError = useCallback((problem: unknown, fallback: string) => {
+    if (problem instanceof ApiError && problem.status === 401) {
+      localStorage.removeItem("token");
+      router.replace("/login");
     }
-  }
+    setError(problem instanceof Error ? problem.message : fallback);
+  }, [router]);
 
-  async function handleReject(id: number) {
+  useEffect(() => {
+    const controller = new AbortController();
+    const qs = status ? `?status=${status}` : "";
+    apiFetch<BookingRequest[]>(`/booking-requests${qs}`, { signal: controller.signal, cache: "no-store" })
+      .then((data) => { if (!controller.signal.aborted) setItems(data); })
+      .catch((problem) => { if (!controller.signal.aborted) reportError(problem, "Failed to load requests"); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [status, revision, reportError]);
+
+  async function reviewRequest(id: number, action: "approve" | "reject") {
     setActingId(id);
+    setError(null);
     try {
-      await apiFetch(`/booking-requests/${id}/reject`, { method: "POST" });
-      load();
-    } catch (e: any) {
-      setError(e.message || "Reject failed");
+      await apiFetch(`/booking-requests/${id}/${action}`, { method: "POST" });
+      setLoading(true);
+      setRevision((current) => current + 1);
+    } catch (problem) {
+      reportError(problem, "Failed to review the booking request");
     } finally {
       setActingId(null);
     }
@@ -107,15 +72,19 @@ export default function BookingRequestsPage() {
             <p className="mt-1 text-sm text-neutral-500">
               Review customer appointment requests from the public form.
             </p>
-            {bookingSlug && (
-              <Link href={`/book/${bookingSlug}`} className="mt-2 inline-block text-sm font-medium text-teal-700 underline">
+            {workspace && (
+              <Link href={`/book/${workspace.slug}`} className="mt-2 inline-block text-sm font-medium text-teal-700 underline">
                 Open your public booking page
               </Link>
             )}
           </div>
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value as RequestStatus | "")}
+            onChange={(e) => {
+              setLoading(true);
+              setError(null);
+              setStatus(e.target.value as RequestStatus | "");
+            }}
             className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
           >
             <option value="pending">Pending</option>
@@ -124,6 +93,15 @@ export default function BookingRequestsPage() {
             <option value="">All</option>
           </select>
         </div>
+        {workspace && (
+          <section className="mt-4 space-y-1 rounded-lg border border-neutral-200 bg-white p-4">
+            <h2 className="text-sm font-semibold text-neutral-900">Public booking contact</h2>
+            <BookingContactDetails {...workspace} />
+            <Link href="/profile#booking-contact" className="text-sm font-medium text-teal-700 underline">
+              {workspace.booking_contact_phone || workspace.booking_contact_email ? "Edit inquiry details" : "Add inquiry details"}
+            </Link>
+          </section>
+        )}
 
         {error && (
           <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
@@ -161,14 +139,14 @@ export default function BookingRequestsPage() {
                   {r.status === "pending" && (
                     <div className="flex shrink-0 gap-2">
                       <button
-                        onClick={() => handleApprove(r.id)}
+                        onClick={() => reviewRequest(r.id, "approve")}
                         disabled={actingId === r.id}
                         className="rounded-lg bg-[#1D5F55] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#164A42] disabled:opacity-50"
                       >
                         Approve
                       </button>
                       <button
-                        onClick={() => handleReject(r.id)}
+                        onClick={() => reviewRequest(r.id, "reject")}
                         disabled={actingId === r.id}
                         className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
                       >

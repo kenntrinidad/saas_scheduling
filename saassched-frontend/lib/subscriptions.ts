@@ -13,10 +13,17 @@ export type WorkspaceAccess = {
   can_request_support: boolean;
 };
 
+export type BookingContact = {
+  booking_contact_phone?: string | null;
+  booking_contact_email?: string | null;
+};
+
+export type BookingWorkspace = BookingContact & { id: number; name: string; slug: string };
+
 export type Account = {
   is_owner: boolean;
   is_platform_admin: boolean;
-  workspace: { id: number; name: string; slug: string } | null;
+  workspace: BookingWorkspace | null;
   workspace_access: WorkspaceAccess | null;
 };
 

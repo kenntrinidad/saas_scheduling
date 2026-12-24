@@ -1,17 +1,20 @@
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
 from app.models.appointment import Appointment, AppointmentService, AppointmentStatus
+from app.models.service import Service
 from app.crud import service as service_crud
 
 # Statuses that still "occupy" a time slot — cancelled/no-show appointments
 # free up that slot for rebooking.
 ACTIVE_STATUSES = (AppointmentStatus.pending, AppointmentStatus.confirmed, AppointmentStatus.completed)
+BOOKING_TIMEZONE = timezone(timedelta(hours=8))
 
-def _naive(dt: datetime) -> datetime:
-    """Strip timezone info for comparison purposes — this app assumes a
-    single salon timezone throughout, so relative ordering is all that
-    matters here, not absolute UTC offset."""
-    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+def booking_time(value: datetime) -> datetime:
+    if value.utcoffset() is None:
+        return value.replace(tzinfo=BOOKING_TIMEZONE)
+    return value.astimezone(BOOKING_TIMEZONE)
 
 def _total_duration_minutes(db: Session, service_ids: list[int]) -> int:
     total = 0
@@ -19,51 +22,73 @@ def _total_duration_minutes(db: Session, service_ids: list[int]) -> int:
         svc = service_crud.get_service(db, sid)
         if svc is None:
             raise ValueError(f"Service {sid} not found")
+        if svc.duration_minutes <= 0:
+            raise ValueError(f"Service {sid} must have a positive duration")
         total += svc.duration_minutes
     return total
 
 
-def _has_conflict(db: Session, *, staff_id: int | None, client_id: int | None,
-                   start: datetime, end: datetime, exclude_appointment_id: int | None = None) -> bool:
-    start = _naive(start)
-    end = _naive(end)
-
-    query = db.query(Appointment).filter(
-        Appointment.status.in_(ACTIVE_STATUSES),
+def booked_intervals(
+    db: Session, *, before: datetime, staff_id: int | None = None, client_id: int | None = None,
+    exclude_appointment_id: int | None = None,
+) -> list[tuple[datetime, datetime]]:
+    query = (
+        select(Appointment.appointment_date, func.coalesce(func.sum(Service.duration_minutes), 0))
+        .select_from(Appointment)
+        .outerjoin(AppointmentService, AppointmentService.appointment_id == Appointment.id)
+        .outerjoin(Service, Service.id == AppointmentService.service_id)
+        .where(Appointment.status.in_(ACTIVE_STATUSES), Appointment.appointment_date < before)
+        .group_by(Appointment.id, Appointment.appointment_date)
     )
     if staff_id is not None:
-        query = query.filter(Appointment.staff_id == staff_id)
+        query = query.where(Appointment.staff_id == staff_id)
     if client_id is not None:
-        query = query.filter(Appointment.client_id == client_id)
+        query = query.where(Appointment.client_id == client_id)
     if exclude_appointment_id is not None:
-        query = query.filter(Appointment.id != exclude_appointment_id)
+        query = query.where(Appointment.id != exclude_appointment_id)
 
-    for existing in query.all():
-        existing_start = _naive(existing.appointment_date)
-        existing_duration = sum(
-            service_crud.get_service(db, link.service_id).duration_minutes
-            for link in existing.services
-        )
-        existing_end = existing_start + timedelta(minutes=existing_duration)
-        if existing_start < end and start < existing_end:
-            return True
-    return False
+    intervals = []
+    for start, minutes in db.execute(query):
+        start = booking_time(start)
+        # Keep legacy appointments with missing or invalid service durations occupied at their start.
+        intervals.append((start, start + timedelta(minutes=max(1, minutes))))
+    return intervals
 
+
+def intervals_overlap(start: datetime, end: datetime, booked: list[tuple[datetime, datetime]]) -> bool:
+    return any(start < booked_end and booked_start < end for booked_start, booked_end in booked)
+
+
+def ensure_slot_available(
+    db: Session, *, staff_id: int, client_id: int, start: datetime, end: datetime,
+    exclude_appointment_id: int | None = None,
+) -> None:
+    staff_bookings = booked_intervals(db, before=end, staff_id=staff_id, exclude_appointment_id=exclude_appointment_id)
+    if intervals_overlap(start, end, staff_bookings):
+        raise ValueError("This staff member already has an appointment that overlaps this time")
+    client_bookings = booked_intervals(db, before=end, client_id=client_id, exclude_appointment_id=exclude_appointment_id)
+    if intervals_overlap(start, end, client_bookings):
+        raise ValueError("This client already has an appointment that overlaps this time")
+
+
+def ensure_appointment_can_be_reopened(db: Session, appointment: Appointment) -> None:
+    start = booking_time(appointment.appointment_date)
+    service_ids = [link.service_id for link in appointment.services]
+    end = start + timedelta(minutes=max(1, _total_duration_minutes(db, service_ids)))
+    ensure_slot_available(db, staff_id=appointment.staff_id, client_id=appointment.client_id,
+                          start=start, end=end, exclude_appointment_id=appointment.id)
 
 def create_appointment(db: Session, *, client_id: int, staff_id: int,
                         appointment_date: datetime, service_ids: list[int]) -> Appointment:
     duration = _total_duration_minutes(db, service_ids)
-    end = appointment_date + timedelta(minutes=duration)
-
-    if _has_conflict(db, staff_id=staff_id, client_id=None, start=appointment_date, end=end):
-        raise ValueError("This staff member already has an appointment that overlaps this time")
-    if _has_conflict(db, staff_id=None, client_id=client_id, start=appointment_date, end=end):
-        raise ValueError("This client already has an appointment that overlaps this time")
+    start = booking_time(appointment_date)
+    end = start + timedelta(minutes=duration)
+    ensure_slot_available(db, staff_id=staff_id, client_id=client_id, start=start, end=end)
 
     appointment = Appointment(
         client_id=client_id,
         staff_id=staff_id,
-        appointment_date=appointment_date,
+        appointment_date=start,
         status=AppointmentStatus.pending,
     )
     db.add(appointment)

@@ -106,11 +106,21 @@ def _profile_workspace(db: Session, user: User) -> Tenant | None:
     raise HTTPException(403, "Owner or platform administrator access required")
 
 
+def _profile_response(user: User, tenant: Tenant | None) -> ProfileOut:
+    return ProfileOut(
+        business_name=tenant.name if tenant else None,
+        email=user.email,
+        mobile_number=user.mobile_number,
+        booking_contact_phone=tenant.booking_contact_phone if tenant else None,
+        booking_contact_email=tenant.booking_contact_email if tenant else None,
+    )
+
+
 @router.get("/profile", response_model=ProfileOut)
 def read_profile(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
     tenant = _profile_workspace(db, user)
-    return ProfileOut(business_name=tenant.name if tenant else None, email=user.email, mobile_number=user.mobile_number)
+    return _profile_response(user, tenant)
 
 
 def _lock_account(db: Session, user: User) -> None:
@@ -141,11 +151,15 @@ def update_profile(profile: ProfileUpdate, response: Response, user: User = Depe
 
     if tenant is not None:
         tenant.name = profile.business_name
+        if "booking_contact_phone" in profile.model_fields_set:
+            tenant.booking_contact_phone = profile.booking_contact_phone
+        if "booking_contact_email" in profile.model_fields_set:
+            tenant.booking_contact_email = profile.booking_contact_email
     user.email = profile.email
     user.mobile_number = profile.mobile_number
     if email_changed or mobile_changed:
         user.session_version += 1
-    result = ProfileOut(business_name=tenant.name if tenant else None, email=user.email, mobile_number=user.mobile_number)
+    result = _profile_response(user, tenant)
     try:
         db.commit()
     except IntegrityError:

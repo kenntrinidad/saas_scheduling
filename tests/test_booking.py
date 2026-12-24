@@ -8,6 +8,8 @@ from app.models.staff import Staff
 from app.models.service import Service
 from app.models.client import Client
 from app.models.user import User
+from app.models.staff_schedule import StaffSchedule
+from app.services.availability import get_available_slots
 from app.services.booking import create_appointment
 
 
@@ -85,3 +87,18 @@ def test_non_overlapping_bookings_both_succeed(db, seed):
         appointment_date=datetime(2026, 9, 7, 9, 30), service_ids=[seed["service"].id],
     )
     assert appt2.id is not None
+
+
+def test_availability_excludes_appointment_ending_after_midnight(db, seed):
+    staff_id = seed["staff"].id
+    service_id = seed["service"].id
+    day = datetime(2026, 9, 7).date()
+    db.add(StaffSchedule(staff_id=staff_id, day_of_week=day.weekday(), start_time=time(0), end_time=time(1)))
+    db.commit()
+
+    create_appointment(
+        db, client_id=seed["client"].id, staff_id=staff_id, service_ids=[service_id, service_id],
+        appointment_date=datetime.fromisoformat("2026-09-06T15:30:00+00:00"),
+    )
+
+    assert [slot.start for slot in get_available_slots(db, staff_id, service_id, day)] == [time(0, 30)]

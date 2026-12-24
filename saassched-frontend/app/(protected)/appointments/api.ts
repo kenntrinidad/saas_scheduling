@@ -15,6 +15,7 @@ import type {
 } from "./types";
 
 import { API_BASE as BASE_URL } from "@/lib/api-base";
+import { ApiError } from "@/lib/api";
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -45,8 +46,8 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   }
 
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`API ${res.status} ${path}: ${body}`);
+    const body = await res.json().catch(() => null);
+    throw new ApiError(res.status, typeof body?.detail === "string" ? body.detail : `Request failed (${res.status}).`);
   }
 
   // Some PATCH/DELETE endpoints may return 204 with no body
@@ -61,13 +62,13 @@ export const appointmentsApi = {
 
   listClients: () => apiFetch<Client[]>("/clients"),
 
-  getAvailability: (query: AvailabilityQuery) => {
+  getAvailability: (query: AvailabilityQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams({
       staff_id: String(query.staff_id),
       service_id: String(query.service_id),
       target_date: query.target_date,
     });
-    return apiFetch<AvailabilitySlot[]>(`/availability?${params.toString()}`);
+    return apiFetch<AvailabilitySlot[]>(`/availability?${params.toString()}`, { signal, cache: "no-store" });
   },
 
   createAppointment: (payload: CreateAppointmentPayload) =>

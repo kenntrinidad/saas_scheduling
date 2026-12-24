@@ -59,7 +59,12 @@ class UserOut(UserBase):
 
     model_config = ConfigDict(from_attributes=True)
 
-class WorkspaceOut(BaseModel):
+class BookingContact(BaseModel):
+    booking_contact_phone: MobileNumber | None = None
+    booking_contact_email: Annotated[EmailStr, Field(max_length=254)] | None = None
+
+
+class WorkspaceOut(BookingContact):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -89,13 +94,13 @@ class SmsCode(BaseModel):
     code: str = Field(pattern=r"^[0-9]{4,10}$")
 
 
-class ProfileOut(BaseModel):
+class ProfileOut(BookingContact):
     business_name: str | None
     email: EmailStr
     mobile_number: str | None
 
 
-class ProfileUpdate(BaseModel):
+class ProfileUpdate(BookingContact):
     business_name: BusinessName | None = None
     email: EmailStr
     mobile_number: MobileNumber
