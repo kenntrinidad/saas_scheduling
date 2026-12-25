@@ -16,18 +16,18 @@ const STATUS_STYLES: Record<AppointmentStatus, { bg: string; border: string; tex
   no_show: { bg: "#F1EAF6", border: "#7C5CBF", text: "#4A2E77" },
 };
 
-function timeRows(): string[] {
+function timeRows(openHour = OPEN_HOUR, closeHour = CLOSE_HOUR): string[] {
   const rows: string[] = [];
-  for (let h = OPEN_HOUR; h < CLOSE_HOUR; h++) {
+  for (let h = openHour; h < closeHour; h++) {
     rows.push(`${h.toString().padStart(2, "0")}:00`);
     rows.push(`${h.toString().padStart(2, "0")}:30`);
   }
   return rows;
 }
 
-function minutesFromOpen(iso: string): number {
+function minutesFromOpen(iso: string, openHour = OPEN_HOUR): number {
   const d = new Date(iso);
-  return (d.getHours() - OPEN_HOUR) * 60 + d.getMinutes();
+  return (d.getHours() - openHour) * 60 + d.getMinutes();
 }
 
 function formatHourLabel(row: string): string {
@@ -43,16 +43,18 @@ interface AppointmentBlockProps {
   staffName?: string;
   lane?: number;
   laneCount?: number;
+  dayStartHour?: number;
 }
 
 function blockHeight(appt: Appointment) {
   return Math.max((appt.duration_minutes / SLOT_MINUTES) * ROW_HEIGHT - 4, 28);
 }
 
-function AppointmentBlock({ appt, onSelect, staffName, lane = 0, laneCount = 1 }: AppointmentBlockProps) {
+function AppointmentBlock({ appt, onSelect, staffName, lane = 0, laneCount = 1, dayStartHour }: AppointmentBlockProps) {
   const style = STATUS_STYLES[appt.status];
-  const top = (minutesFromOpen(appt.start_time) / SLOT_MINUTES) * ROW_HEIGHT;
-  const title = [appt.client_name, staffName, appt.service_name].filter(Boolean).join(" — ");
+  const top = (minutesFromOpen(appt.start_time, dayStartHour) / SLOT_MINUTES) * ROW_HEIGHT;
+  const time = new Date(appt.start_time).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const title = [time, appt.client_name, staffName, appt.service_name].filter(Boolean).join(" — ");
   return (
     <button
       onClick={() => onSelect?.(appt)}
@@ -70,7 +72,9 @@ function AppointmentBlock({ appt, onSelect, staffName, lane = 0, laneCount = 1 }
       aria-label={title}
     >
       <span className="block font-semibold truncate">{appt.client_name}</span>
-      <span className="block truncate opacity-80">{staffName ?? appt.service_name}</span>
+      <span className="block truncate opacity-80">
+        {dayStartHour !== undefined ? `${time} · ${appt.service_name}` : staffName ?? appt.service_name}
+      </span>
     </button>
   );
 }
@@ -84,22 +88,26 @@ interface DayGridProps {
 
 /** Day view: staff members as columns, 30-minute rows. */
 export function DayGrid({ date, staff, appointments, onSelectAppointment }: DayGridProps) {
-  const rows = timeRows();
   const dayKey = date.toDateString();
   const dayAppointments = appointments.filter((a) => new Date(a.start_time).toDateString() === dayKey);
+  const firstHour = Math.min(OPEN_HOUR, ...dayAppointments.map((a) => new Date(a.start_time).getHours()));
+  const lastHour = Math.min(24, Math.max(CLOSE_HOUR, ...dayAppointments.map((a) =>
+    Math.ceil((minutesFromOpen(a.start_time, 0) + Math.max(a.duration_minutes, 30)) / 60),
+  )));
+  const rows = timeRows(firstHour, lastHour);
 
   if (staff.length === 0) {
     return <EmptyGridState message="No staff to show. Select at least one staff member." />;
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Day appointment calendar">
       <div
-        className="grid min-w-[640px]"
-        style={{ gridTemplateColumns: `72px repeat(${staff.length}, minmax(160px, 1fr))` }}
+        className="grid [--time-column:56px] sm:[--time-column:72px]"
+        style={{ gridTemplateColumns: `var(--time-column) repeat(${staff.length}, minmax(144px, 1fr))` }}
       >
         {/* header row */}
-        <div className="sticky top-0 bg-white border-b border-neutral-200" />
+        <div className="sticky left-0 z-20 border-b border-neutral-200 bg-white px-2 py-2 text-xs font-medium text-neutral-700">Time</div>
         {staff.map((member) => (
           <div
             key={member.id}
@@ -110,11 +118,11 @@ export function DayGrid({ date, staff, appointments, onSelectAppointment }: DayG
         ))}
 
         {/* time column */}
-        <div className="relative border-r border-neutral-200">
+        <div className="sticky left-0 z-10 border-r border-neutral-200 bg-white">
           {rows.map((row) => (
             <div
               key={row}
-              className="border-b border-neutral-100 text-[11px] text-neutral-400 pr-2 text-right pt-0.5"
+              className="border-b border-neutral-100 pr-2 pt-0.5 text-right text-[11px] font-medium text-neutral-600"
               style={{ height: ROW_HEIGHT }}
             >
               {formatHourLabel(row)}
@@ -131,7 +139,7 @@ export function DayGrid({ date, staff, appointments, onSelectAppointment }: DayG
             {dayAppointments
               .filter((a) => a.staff_id === member.id)
               .map((appt) => (
-                <AppointmentBlock key={appt.id} appt={appt} onSelect={onSelectAppointment} />
+                <AppointmentBlock key={appt.id} appt={appt} onSelect={onSelectAppointment} dayStartHour={firstHour} />
               ))}
           </div>
         ))}

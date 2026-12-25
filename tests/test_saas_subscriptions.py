@@ -268,14 +268,6 @@ def test_platform_billing_lifecycle(monkeypatch):
         enabled_sms.setattr(settings, "SMS_OTP_REQUIRED", True)
         assert login(app, "staff@example.com")
     approve = f"/booking-requests/{booking['id']}/approve"
-    call(app, "POST", approve, 403, token=staff)
-    assert call(app, "POST", approve, 200, token=owner)["status"] == "approved"
-    assert call(app, "GET", "/dashboard/summary", 200, token=owner)["booking_requests"] == {
-        "pending": 0, "today": 1, "week": 1, "month": 1,
-    }
-    call(app, "POST", approve, 409, token=owner)
-    clients = call(app, "GET", "/clients", 200, token=owner)
-    assert [client["full_name"] for client in clients] == ["Booking for First"]
     call(app, "GET", "/clients", 200, token=staff)
     staff_info = call(app, "GET", "/auth/me", 200, token=staff)
     profile = call(app, "POST", "/staff", 201, token=owner, body={"full_name": "Same workspace", "user_id": str(staff_info["id"])})
@@ -289,11 +281,38 @@ def test_platform_billing_lifecycle(monkeypatch):
     availability = f"/availability?staff_id={profile['id']}&service_id={service['id']}&target_date=2030-01-01"
     all_slots = call(app, "GET", availability, 200, token=owner)
     assert [slot["start"] for slot in all_slots] == ["09:00:00", "09:30:00"]
+    approval_payload = {
+        "staff_id": profile["id"], "service_id": service["id"], "appointment_date": booking["preferred_time"],
+    }
+    call(app, "POST", approve, 403, token=staff, body=approval_payload)
+    call(app, "POST", approve, 422, token=owner, body={**approval_payload, "client_id": 42})
+    call(app, "POST", approve, 409, token=owner, body={
+        **approval_payload, "appointment_date": "2030-01-01T11:00:00+08:00",
+    })
+    assert call(app, "GET", "/clients", 200, token=owner) == []
+    assert call(app, "GET", "/appointments", 200, token=owner) == []
+    assert call(app, "GET", "/booking-requests?status=pending", 200, token=owner)[0]["id"] == booking["id"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reviews = [pool.submit(api, app, "POST", approve, token=owner, body=approval_payload) for _ in range(2)]
+        results = [job.result() for job in reviews]
+    assert sorted(code for code, _ in results) == [200, 409]
+    assert next(body for code, body in results if code == 200)["status"] == "approved"
+    assert call(app, "GET", "/dashboard/summary", 200, token=owner)["booking_requests"] == {
+        "pending": 0, "today": 1, "week": 1, "month": 1,
+    }
+    clients = call(app, "GET", "/clients", 200, token=owner)
+    assert [client["full_name"] for client in clients] == ["Booking for First"]
+    [appointment] = call(app, "GET", "/appointments", 200, token=owner)
+    assert appointment["client_id"] == clients[0]["id"]
+    assert appointment["staff_id"] == profile["id"]
+    assert appointment["status"] == "confirmed"
+    assert appointment["services"] == [{"service_id": service["id"]}]
+    assert datetime.fromisoformat(appointment["appointment_date"]) == datetime.fromisoformat(booking["preferred_time"])
     booking_payload = {
         "client_id": clients[0]["id"], "staff_id": profile["id"],
         "service_ids": [service["id"]], "appointment_date": "2030-01-01T09:00:00+08:00",
     }
-    appointment = call(app, "POST", "/appointments", 201, token=owner, body=booking_payload)
     second_client = call(app, "POST", "/clients", 201, token=owner, body={"full_name": "Second booking client"})
     for equivalent_time in ("2030-01-01T09:00:00+08:00", "2030-01-01T01:00:00Z"):
         rejected = call(app, "POST", "/appointments", 409, token=owner, body={

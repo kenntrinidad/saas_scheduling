@@ -13,7 +13,9 @@ type Profile = BookingContact & { business_name: string | null; email: string; m
 const input = "mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900";
 
 export default function ProfilePage() {
-  return <AuthGuard mode="profile"><ProfileForm /></AuthGuard>;
+  return <div className="min-h-screen bg-gray-100">
+    <AuthGuard mode="profile"><ProfileForm /></AuthGuard>
+  </div>;
 }
 
 function ProfileForm() {

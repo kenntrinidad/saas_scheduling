@@ -5,6 +5,7 @@ export type AppointmentStatus = "pending" | "confirmed" | "completed" | "cancell
 export interface Staff {
   id: number;
   full_name: string;
+  is_active?: boolean;
   color?: string; // optional per-staff accent for the grid column header
 }
 

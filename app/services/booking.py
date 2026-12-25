@@ -78,8 +78,10 @@ def ensure_appointment_can_be_reopened(db: Session, appointment: Appointment) ->
     ensure_slot_available(db, staff_id=appointment.staff_id, client_id=appointment.client_id,
                           start=start, end=end, exclude_appointment_id=appointment.id)
 
-def create_appointment(db: Session, *, client_id: int, staff_id: int,
-                        appointment_date: datetime, service_ids: list[int]) -> Appointment:
+def stage_appointment(
+    db: Session, *, client_id: int, staff_id: int, appointment_date: datetime,
+    service_ids: list[int], status: AppointmentStatus = AppointmentStatus.pending,
+) -> Appointment:
     duration = _total_duration_minutes(db, service_ids)
     start = booking_time(appointment_date)
     end = start + timedelta(minutes=duration)
@@ -89,14 +91,20 @@ def create_appointment(db: Session, *, client_id: int, staff_id: int,
         client_id=client_id,
         staff_id=staff_id,
         appointment_date=start,
-        status=AppointmentStatus.pending,
+        status=status,
     )
     db.add(appointment)
     db.flush()  # get appointment.id before committing, for the join rows
 
     for sid in service_ids:
         db.add(AppointmentService(appointment_id=appointment.id, service_id=sid))
+    return appointment
 
+
+def create_appointment(db: Session, *, client_id: int, staff_id: int,
+                       appointment_date: datetime, service_ids: list[int]) -> Appointment:
+    appointment = stage_appointment(db, client_id=client_id, staff_id=staff_id,
+                                    appointment_date=appointment_date, service_ids=service_ids)
     db.commit()
     db.refresh(appointment)
     return appointment

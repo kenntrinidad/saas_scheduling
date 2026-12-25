@@ -7,6 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useAccount } from "@/components/AuthGuard";
 import BookingContactDetails from "@/components/BookingContactDetails";
+import { appointmentsApi } from "../appointments/api";
+import { NewAppointmentModal } from "../appointments/components/NewAppointmentModal";
+import type { Staff, Service } from "../appointments/types";
 
 type RequestStatus = "pending" | "approved" | "rejected";
 
@@ -27,8 +30,10 @@ export default function BookingRequestsPage() {
   const [status, setStatus] = useState<RequestStatus | "">("pending");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
   const [actingId, setActingId] = useState<number | null>(null);
   const [revision, setRevision] = useState(0);
+  const [approval, setApproval] = useState<{ request: BookingRequest; staff: Staff[]; services: Service[] } | null>(null);
   const workspace = useAccount()?.workspace;
 
   const reportError = useCallback((problem: unknown, fallback: string) => {
@@ -49,11 +54,32 @@ export default function BookingRequestsPage() {
     return () => controller.abort();
   }, [status, revision, reportError]);
 
-  async function reviewRequest(id: number, action: "approve" | "reject") {
+  async function openApproval(request: BookingRequest) {
+    setActingId(request.id);
+    setError(null);
+    setNotice("");
+    try {
+      const [staff, services] = await Promise.all([appointmentsApi.listStaff(), appointmentsApi.listServices()]);
+      const activeStaff = staff.filter((member) => member.is_active !== false);
+      const activeServices = services.filter((service) => service.is_active);
+      if (!activeStaff.length || !activeServices.length) {
+        setError("Add an active staff member and service before approving a request.");
+        return;
+      }
+      setApproval({ request, staff: activeStaff, services: activeServices });
+    } catch (problem) {
+      reportError(problem, "Could not load staff and services.");
+    } finally {
+      setActingId(null);
+    }
+  }
+
+  async function rejectRequest(id: number) {
     setActingId(id);
     setError(null);
+    setNotice("");
     try {
-      await apiFetch(`/booking-requests/${id}/${action}`, { method: "POST" });
+      await apiFetch(`/booking-requests/${id}/reject`, { method: "POST" });
       setLoading(true);
       setRevision((current) => current + 1);
     } catch (problem) {
@@ -106,6 +132,9 @@ export default function BookingRequestsPage() {
         {error && (
           <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
         )}
+        {notice && <div role="status" className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {notice} <Link href="/appointments" className="font-medium underline">Open appointments</Link>
+        </div>}
 
         <div className="mt-6 space-y-3">
           {loading ? (
@@ -139,15 +168,15 @@ export default function BookingRequestsPage() {
                   {r.status === "pending" && (
                     <div className="flex shrink-0 gap-2">
                       <button
-                        onClick={() => reviewRequest(r.id, "approve")}
-                        disabled={actingId === r.id}
+                        onClick={() => openApproval(r)}
+                        disabled={actingId !== null}
                         className="rounded-lg bg-[#1D5F55] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#164A42] disabled:opacity-50"
                       >
                         Approve
                       </button>
                       <button
-                        onClick={() => reviewRequest(r.id, "reject")}
-                        disabled={actingId === r.id}
+                        onClick={() => rejectRequest(r.id)}
+                        disabled={actingId !== null}
                         className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
                       >
                         Reject
@@ -160,6 +189,15 @@ export default function BookingRequestsPage() {
           )}
         </div>
       </div>
+      {approval && <NewAppointmentModal
+        open staff={approval.staff} services={approval.services} clients={[]} bookingRequest={approval.request}
+        onClose={() => setApproval(null)}
+        onCreated={() => {
+          setNotice(`Appointment created for ${approval.request.full_name}.`);
+          setLoading(true);
+          setRevision((current) => current + 1);
+        }}
+      />}
     </div>
   );
 }

@@ -4,7 +4,12 @@
 import { useEffect, useState } from "react";
 import type { Staff, Service, Client, AvailabilitySlot } from "../types";
 import { appointmentsApi } from "../api";
-import { ApiError } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
+
+const bookingDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" });
+const requestedTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Manila", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
 
 interface NewAppointmentModalProps {
   open: boolean;
@@ -13,6 +18,7 @@ interface NewAppointmentModalProps {
   staff: Staff[];
   services: Service[];
   clients: Client[];
+  bookingRequest?: { id: number; full_name: string; preferred_time: string; notes?: string | null };
 }
 
 function formatTimeLabel(hhmmss: string): string {
@@ -35,16 +41,21 @@ function AppointmentForm({
   staff,
   services,
   clients,
+  bookingRequest,
 }: Omit<NewAppointmentModalProps, "open">) {
   const [clientId, setClientId] = useState<number | "">("");
   const [staffId, setStaffId] = useState<number | "">("");
   const [serviceId, setServiceId] = useState<number | "">("");
-  const [date, setDate] = useState(() => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(new Date()));
+  const preferred = bookingRequest ? new Date(bookingRequest.preferred_time) : null;
+  const preferredDate = preferred ? bookingDate.format(preferred) : null;
+  const preferredSlot = preferred ? requestedTime.format(preferred) : null;
+  const [date, setDate] = useState(() => preferredDate ?? bookingDate.format(new Date()));
   const [notes, setNotes] = useState("");
 
   const [availability, setAvailability] = useState<{ key: string; slots: AvailabilitySlot[]; error?: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
+  const [chosenSlot, setChosenSlot] = useState<string | null>(null);
+  const [usePreferredSlot, setUsePreferredSlot] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +63,10 @@ function AppointmentForm({
   const current = availability?.key === availabilityKey ? availability : null;
   const loadingSlots = availabilityKey !== null && current === null;
   const slots = current?.slots ?? [];
+  const selectedSlot = chosenSlot ?? (
+    usePreferredSlot && date === preferredDate && slots.some((slot) => slot.start === preferredSlot)
+      ? preferredSlot : null
+  );
 
   useEffect(() => {
     if (!availabilityKey || !staffId || !serviceId) return;
@@ -72,10 +87,11 @@ function AppointmentForm({
     return () => controller.abort();
   }, [staffId, serviceId, date, availabilityKey]);
 
-  const canSubmit = clientId && staffId && serviceId && !submitting && selectedSlot !== null && slots.some((slot) => slot.start === selectedSlot);
+  const canSubmit = (bookingRequest || clientId) && staffId && serviceId && !submitting &&
+    selectedSlot !== null && slots.some((slot) => slot.start === selectedSlot);
 
   function resetTimeSelection() {
-    setSelectedSlot(null);
+    setChosenSlot(null);
     setError(null);
     setRefresh((value) => value + 1);
   }
@@ -85,20 +101,24 @@ function AppointmentForm({
     setSubmitting(true);
     setError(null);
     try {
-      await appointmentsApi.createAppointment({
-        client_id: Number(clientId),
-        staff_id: Number(staffId),
-        service_ids: [Number(serviceId)],
-        // The API gives back bare times ("09:00:00"), not dated timestamps —
-        // combine with the picked date ourselves before submitting. Field
-        // name confirmed from app/schemas/appointment.py: `appointment_date`.
-        appointment_date: `${date}T${selectedSlot}+08:00`,
-      });
+      const appointment_date = `${date}T${selectedSlot}+08:00`;
+      if (bookingRequest) {
+        await apiFetch(`/booking-requests/${bookingRequest.id}/approve`, {
+          method: "POST",
+          body: JSON.stringify({ staff_id: staffId, service_id: serviceId, appointment_date }),
+        });
+      } else {
+        await appointmentsApi.createAppointment({
+          client_id: Number(clientId), staff_id: Number(staffId),
+          service_ids: [Number(serviceId)], appointment_date,
+        });
+      }
       onCreated();
       onClose();
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 409) {
         resetTimeSelection();
+        setUsePreferredSlot(false);
         setError(problem.message);
       } else {
         setError("Couldn't save the appointment. Please try again.");
@@ -114,7 +134,7 @@ function AppointmentForm({
       role="dialog"
       aria-modal="true"
       aria-labelledby="new-appt-title"
-      onClick={onClose}
+      onClick={() => { if (!submitting) onClose(); }}
     >
       <div
         className="bg-white rounded-t-xl shadow-xl w-full max-w-md max-h-[94dvh] overflow-y-auto sm:rounded-xl sm:max-h-[90vh]"
@@ -122,10 +142,11 @@ function AppointmentForm({
       >
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between">
           <h2 id="new-appt-title" className="text-base font-semibold text-neutral-800">
-            New appointment
+            {bookingRequest ? "Approve booking and create appointment" : "New appointment"}
           </h2>
           <button
             onClick={onClose}
+            disabled={submitting}
             aria-label="Close"
             className="flex size-11 items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55]"
           >
@@ -135,7 +156,13 @@ function AppointmentForm({
 
         <div className="px-4 py-4 space-y-4 sm:px-6">
           <fieldset disabled={submitting} className="space-y-4">
-            <Field label="Client">
+            {bookingRequest ? (
+              <div className="rounded-lg bg-neutral-50 p-3 text-sm text-neutral-700">
+                <p className="font-semibold text-neutral-900">Client · {bookingRequest.full_name}</p>
+                {preferredSlot && <p className="mt-1">Requested time · {preferredDate} at {formatTimeLabel(preferredSlot)}</p>}
+                {bookingRequest.notes && <p className="mt-1 whitespace-pre-wrap break-words">{bookingRequest.notes}</p>}
+              </div>
+            ) : <Field label="Client">
               <select
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value ? Number(e.target.value) : "")}
@@ -148,7 +175,7 @@ function AppointmentForm({
                   </option>
                 ))}
               </select>
-            </Field>
+            </Field>}
 
             <Field label="Service">
               <select
@@ -220,7 +247,7 @@ function AppointmentForm({
                     return (
                       <button
                         key={slot.start}
-                        onClick={() => setSelectedSlot(slot.start)}
+                        onClick={() => setChosenSlot(slot.start)}
                         className={`min-h-11 rounded-lg border px-2 py-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D5F55] ${
                           active
                             ? "bg-[#1D5F55] border-[#1D5F55] text-white"
@@ -228,6 +255,7 @@ function AppointmentForm({
                         }`}
                       >
                         {formatTimeLabel(slot.start)}
+                        {date === preferredDate && slot.start === preferredSlot && <span className="block text-[10px]">Requested</span>}
                       </button>
                     );
                   })}
@@ -235,7 +263,7 @@ function AppointmentForm({
               )}
             </Field>
 
-            <Field label="Notes (optional)">
+            {!bookingRequest && <Field label="Notes (optional)">
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -246,7 +274,7 @@ function AppointmentForm({
               <span className="block text-xs text-amber-700 mt-1">
                 Notes aren&apos;t saved yet.
               </span>
-            </Field>
+            </Field>}
           </fieldset>
 
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
@@ -255,6 +283,7 @@ function AppointmentForm({
         <div className="px-6 py-4 border-t border-neutral-200 flex justify-end gap-2">
           <button
             onClick={onClose}
+            disabled={submitting}
             className="px-4 py-2 text-sm font-medium text-neutral-600 hover:text-neutral-800"
           >
             Cancel
@@ -264,7 +293,7 @@ function AppointmentForm({
             disabled={!canSubmit}
             className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-[#1D5F55] hover:bg-[#164A42] disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D5F55]"
           >
-            {submitting ? "Booking…" : "Book appointment"}
+            {submitting ? "Booking…" : bookingRequest ? "Approve and book" : "Book appointment"}
           </button>
         </div>
       </div>

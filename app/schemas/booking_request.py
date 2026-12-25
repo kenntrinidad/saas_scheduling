@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from typing import Optional
 from datetime import datetime
 from app.models.booking_request import BookingRequestStatus
@@ -34,5 +34,8 @@ class BookingRequestOut(BaseModel):
 
 
 class BookingRequestApprove(BaseModel):
-    service_id: Optional[int] = None
-    staff_id: Optional[int] = None
+    model_config = ConfigDict(extra="forbid")
+
+    staff_id: int = Field(gt=0)
+    service_id: int = Field(gt=0)
+    appointment_date: datetime

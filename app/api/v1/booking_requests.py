@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.api.deps import get_workspace_db, get_current_owner
-from app.schemas.booking_request import BookingRequestOut
+from app.schemas.booking_request import BookingRequestApprove, BookingRequestOut
 from app.models.booking_request import BookingRequestStatus
 from app.crud import booking_request as booking_request_crud
 
@@ -27,6 +27,7 @@ def pending_count(db: Session = Depends(get_workspace_db), current_user=Depends(
 @router.post("/booking-requests/{request_id}/approve", response_model=BookingRequestOut)
 def approve_booking_request(
     request_id: int,
+    approval: BookingRequestApprove,
     db: Session = Depends(get_workspace_db),
     current_user=Depends(get_current_owner),
 ):
@@ -36,7 +37,10 @@ def approve_booking_request(
     if req.status != BookingRequestStatus.pending:
         raise HTTPException(status_code=409, detail="This request has already been reviewed")
 
-    return booking_request_crud.approve_booking_request(db, req, reviewed_by=current_user.id)
+    try:
+        return booking_request_crud.approve_booking_request(db, req, current_user.id, approval)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/booking-requests/{request_id}/reject", response_model=BookingRequestOut)

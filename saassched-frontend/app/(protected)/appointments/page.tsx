@@ -199,19 +199,12 @@ export default function AppointmentsPage() {
           ) : (
             <>
               {view === "day" && (
-                <>
-                <div className="hidden md:block">
                 <DayGrid
                   date={refDate}
                   staff={visibleStaff}
                   appointments={visibleAppointments}
                   onSelectAppointment={setSelectedAppt}
                 />
-                </div>
-                <div className="md:hidden">
-                  <ListView appointments={visibleAppointments} onSelectAppointment={setSelectedAppt} />
-                </div>
-                </>
               )}
               {view === "week" && (
                 <WeekGrid
