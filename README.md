@@ -187,7 +187,7 @@ pytest tests/test_booking.py -v
 - From the sign-in page, choose **Create a business account**. The API accepts
   `business_name`, `email`, `mobile_number`, and `password` at `POST /api/v1/auth/register`.
   Signup creates the first owner and a dedicated PostgreSQL schema in one
-  transaction. User accounts and workspace memberships live in the `saas_sched` schema.
+  transaction. User accounts and workspace memberships live in `public`.
 - The backend resolves the workspace from the signed-in account and qualifies
   business queries with its schema. For local setup, the database role needs
   permission to create schemas in the configured database.

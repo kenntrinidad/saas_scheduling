@@ -32,15 +32,15 @@ def _needs_insert_value(column: dict | None) -> bool:
 
 def match_existing_user_layout(connection: Connection) -> None:
     inspector = inspect(connection)
-    if connection.dialect.name != "postgresql" or not inspector.has_table("users", schema="saas_sched"):
+    if connection.dialect.name != "postgresql" or not inspector.has_table("users", schema="public"):
         return
 
-    columns = {column["name"]: column for column in inspector.get_columns("users", schema="saas_sched")}
+    columns = {column["name"]: column for column in inspector.get_columns("users", schema="public")}
     user_table = User.__table__
     id_column = user_table.c.id
     id_type = columns["id"]["type"]
     if not isinstance(id_type, (Integer, String)):
-        raise RuntimeError(f"Unsupported saas_sched.users.id type: {id_type}")
+        raise RuntimeError(f"Unsupported public.users.id type: {id_type}")
 
     id_column.type = id_type
     if isinstance(id_type, String) and id_column.default is None:

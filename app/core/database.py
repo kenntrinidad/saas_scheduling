@@ -4,7 +4,7 @@ from app.core.config import settings
 
 engine = create_engine(settings.DATABASE_URL)
 if engine.dialect.name == "postgresql":
-    engine = engine.execution_options(schema_translate_map={None: "saas_sched"})
+    engine = engine.execution_options(schema_translate_map={None: "public"})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
