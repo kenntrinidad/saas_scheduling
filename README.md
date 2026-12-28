@@ -3,7 +3,7 @@ Run environment
 python -m venv venv
 venv\Scripts\activate
 # pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload --port 8001
 
 # credentials
 admin@example.com
@@ -14,19 +14,19 @@ pytest tests/test_booking.py -v
 pytest tests/test_client.py -v
 
 # To check where running
-netstat -ano | findstr :8000
+netstat -ano | findstr :8001
 
 # Sample Curl
-curl.exe -X POST "http://127.0.0.1:8000/api/v1/auth/register" -H "Content-Type: application/json" -d '{\"email\":\"trinidad@example.com\",\"full_name\":\"rstrinidad\",\"password\":\"12345678\",\"mobile_number\":\"+639171234567\"}'
+curl.exe -X POST "http://127.0.0.1:8001/api/v1/auth/register" -H "Content-Type: application/json" -d '{\"email\":\"trinidad@example.com\",\"full_name\":\"rstrinidad\",\"password\":\"12345678\",\"mobile_number\":\"+639171234567\"}'
 
-curl.exe -X POST "http://127.0.0.1:8000/api/v1/auth/login" -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=password&username=trinidad@example.com&password=12345678"
+curl.exe -X POST "http://127.0.0.1:8001/api/v1/auth/login" -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=password&username=trinidad@example.com&password=12345678"
 
 Token:
 $token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0cmluaWRhZEBleGFtcGxlLmNvbSIsImV4cCI6MTc4ODM0MDEwNX0._QyDVDGB4ol8iq4oMCNspWPk5Op-wejYSsftIAXc73A"
 
-curl.exe -X POST "http://127.0.0.1:8000/api/v1/services" -H "Content-Type: application/json" -H "Authorization: Bearer $token" -d '{\"name\":\"Haircut\",\"duration_minutes\":30,\"price\":200,\"is_active\":true}'
+curl.exe -X POST "http://127.0.0.1:8001/api/v1/services" -H "Content-Type: application/json" -H "Authorization: Bearer $token" -d '{\"name\":\"Haircut\",\"duration_minutes\":30,\"price\":200,\"is_active\":true}'
 
-127.0.0.1:8000/docs
+127.0.0.1:8001/docs
 
 Python Version should be 3.12 only
 
@@ -159,9 +159,17 @@ DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<dbname>
 
 Run the server:
 ```powershell
-python -m uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload --port 8001
 ```
-Swagger UI: `http://127.0.0.1:8000/docs`
+Swagger UI: `http://127.0.0.1:8001/docs`
+
+In a separate terminal, start the scheduling web UI from the repository root:
+
+```powershell
+npm --prefix saassched-frontend run dev -- --hostname 127.0.0.1 --port 3000
+```
+
+Open [the scheduling UI](http://127.0.0.1:3000/). Port `8001` serves the API only; port `8000` is left available for the AI Webtool.
 
 The frontend uses `NEXT_PUBLIC_API_URL` from `saassched-frontend/.env.local`.
 For a browser on another device, the API URL must use the development machine's

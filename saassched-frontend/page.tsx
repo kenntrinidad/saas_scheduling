@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { API_BASE } from "./lib/api-base";
 
 export default function Home() {
   const [message, setMessage] = useState("Loading...");
 
   useEffect(() => {
-    fetch("http://127.0.0.1:8000/")
+    fetch(`${API_BASE.replace(/\/api\/v1$/, "")}/`)
       .then((res) => res.json())
       .then((data) => setMessage(data.message))
       .catch(() => setMessage("Cannot connect to backend"));

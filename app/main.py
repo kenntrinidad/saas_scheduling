@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from app.core.config import settings
 from app.core.database import engine
 from app.core.platform_migrations import initialize_platform
@@ -70,7 +71,17 @@ app.include_router(subscriptions.admin, prefix="/api/v1", tags=["Platform Admin"
 
 
 @app.get("/")
-def root():
+def root(request: Request):
+    if (
+        request.url.hostname in {"127.0.0.1", "localhost"}
+        and request.url.port == 8001
+        and "text/html" in request.headers.get("accept", "")
+    ):
+        return RedirectResponse(
+            "http://127.0.0.1:3000/",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
     return {
         "message": "Scheduling SAAS API is running"
     }

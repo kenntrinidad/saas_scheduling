@@ -25,7 +25,7 @@ page chrome and just needs the content area.
 1. **Tailwind CSS** — assumed since you didn't specify a styling approach. If you're
    not on Tailwind, say so and I'll port this to CSS Modules.
 2. **`NEXT_PUBLIC_API_URL`** env var pointing at your FastAPI base, defaulting to
-   `http://127.0.0.1:8000/api/v1` — matches your README's dev setup.
+   `http://127.0.0.1:8001/api/v1` — matches your README's dev setup.
 3. **Auth token in `localStorage.getItem("token")`** — I don't have visibility
    into `AuthGuard.tsx`, so this is a guess. Check how that component reads the
    JWT (context, cookie, localStorage key name) and update `getToken()` in
