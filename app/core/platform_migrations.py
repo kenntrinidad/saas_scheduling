@@ -34,71 +34,71 @@ def init_platform_billing(connection: Connection) -> None:
 
 
 def add_legacy_account_fields(connection: Connection) -> None:
-    columns = {column["name"] for column in inspect(connection).get_columns("users", schema="public")}
+    columns = {column["name"] for column in inspect(connection).get_columns("users", schema="saas_sched")}
     if "is_active" not in columns:
-        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN is_active BOOLEAN")
+        connection.exec_driver_sql("ALTER TABLE saas_sched.users ADD COLUMN is_active BOOLEAN")
         # Accounts with an unknown legacy status require explicit activation.
         if "status" in columns:
             connection.exec_driver_sql(
-                "UPDATE public.users SET is_active = COALESCE(lower(btrim(status::text)) = 'active', false)"
+                "UPDATE saas_sched.users SET is_active = COALESCE(lower(btrim(status::text)) = 'active', false)"
             )
         else:
-            connection.exec_driver_sql("UPDATE public.users SET is_active = false")
+            connection.exec_driver_sql("UPDATE saas_sched.users SET is_active = false")
         connection.exec_driver_sql(
-            "ALTER TABLE public.users ALTER COLUMN is_active SET DEFAULT true, ALTER COLUMN is_active SET NOT NULL"
+            "ALTER TABLE saas_sched.users ALTER COLUMN is_active SET DEFAULT true, ALTER COLUMN is_active SET NOT NULL"
         )
 
     if "is_owner" not in columns:
-        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN is_owner BOOLEAN")
+        connection.exec_driver_sql("ALTER TABLE saas_sched.users ADD COLUMN is_owner BOOLEAN")
         connection.exec_driver_sql("""
-            UPDATE public.users AS account SET is_owner = EXISTS (
-                SELECT 1 FROM public.tenants AS tenant WHERE tenant.owner_id = account.id
+            UPDATE saas_sched.users AS account SET is_owner = EXISTS (
+                SELECT 1 FROM saas_sched.tenants AS tenant WHERE tenant.owner_id = account.id
             )
         """)
         if "role" in columns:
             connection.exec_driver_sql("""
-                UPDATE public.users SET is_owner = true
+                UPDATE saas_sched.users SET is_owner = true
                 WHERE lower(btrim(role::text)) IN ('owner', 'business_owner')
             """)
         connection.exec_driver_sql(
-            "ALTER TABLE public.users ALTER COLUMN is_owner SET DEFAULT false, ALTER COLUMN is_owner SET NOT NULL"
+            "ALTER TABLE saas_sched.users ALTER COLUMN is_owner SET DEFAULT false, ALTER COLUMN is_owner SET NOT NULL"
         )
 
     if "full_name" not in columns:
-        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN full_name VARCHAR")
+        connection.exec_driver_sql("ALTER TABLE saas_sched.users ADD COLUMN full_name VARCHAR")
     if "created_at" not in columns:
-        connection.exec_driver_sql("ALTER TABLE public.users ADD COLUMN created_at TIMESTAMPTZ")
-        connection.exec_driver_sql("ALTER TABLE public.users ALTER COLUMN created_at SET DEFAULT now()")
+        connection.exec_driver_sql("ALTER TABLE saas_sched.users ADD COLUMN created_at TIMESTAMPTZ")
+        connection.exec_driver_sql("ALTER TABLE saas_sched.users ALTER COLUMN created_at SET DEFAULT now()")
 
 
 def add_subscription_lifecycle(connection: Connection) -> None:
     connection.exec_driver_sql(
-        "ALTER TABLE public.saas_subscriptions "
+        "ALTER TABLE saas_sched.saas_subscriptions "
         "ADD COLUMN IF NOT EXISTS lifecycle_enabled BOOLEAN NOT NULL DEFAULT true"
     )
     connection.exec_driver_sql(
-        "UPDATE public.saas_subscriptions SET lifecycle_enabled = false "
+        "UPDATE saas_sched.saas_subscriptions SET lifecycle_enabled = false "
         "WHERE state = 'paid' AND period_end <= CURRENT_TIMESTAMP"
     )
     connection.exec_driver_sql(
         "CREATE INDEX IF NOT EXISTS ix_saas_subscriptions_lifecycle_due "
-        "ON public.saas_subscriptions (period_end, tenant_id) WHERE state = 'paid' AND lifecycle_enabled"
+        "ON saas_sched.saas_subscriptions (period_end, tenant_id) WHERE state = 'paid' AND lifecycle_enabled"
     )
     for model in (SubscriptionLifecycleEvent, SubscriptionSupportRequest, SubscriptionDeletion):
         model.__table__.create(connection, checkfirst=True)
 
 
 def add_manual_lifecycle(connection: Connection) -> None:
-    connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS status_since TIMESTAMPTZ")
+    connection.exec_driver_sql("ALTER TABLE saas_sched.tenants ADD COLUMN IF NOT EXISTS status_since TIMESTAMPTZ")
 
 
 def restore_manual_active_selection(connection: Connection) -> None:
     connection.exec_driver_sql("""
-        UPDATE public.tenants AS tenant
+        UPDATE saas_sched.tenants AS tenant
         SET status_since = recent.created_at
         FROM (
             SELECT DISTINCT ON (tenant_id) tenant_id, created_at, changes
-            FROM public.platform_audit
+            FROM saas_sched.platform_audit
             WHERE action IN (
                 'workspace_active', 'workspace_past_due', 'workspace_suspended',
                 'workspace_archived', 'workspace_terminated'
@@ -112,7 +112,7 @@ def restore_manual_active_selection(connection: Connection) -> None:
 
 def add_account_mobile(connection: Connection) -> None:
     connection.exec_driver_sql("""
-        ALTER TABLE public.users
+        ALTER TABLE saas_sched.users
         ADD COLUMN IF NOT EXISTS mobile_number VARCHAR(16),
         ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS sms_sent_at TIMESTAMPTZ
@@ -121,14 +121,34 @@ def add_account_mobile(connection: Connection) -> None:
 
 def add_booking_contact(connection: Connection) -> None:
     connection.exec_driver_sql("""
-        ALTER TABLE public.tenants
+        ALTER TABLE saas_sched.tenants
         ADD COLUMN IF NOT EXISTS booking_contact_phone VARCHAR(16),
         ADD COLUMN IF NOT EXISTS booking_contact_email VARCHAR(254)
     """)
 
 
+def relocate_platform_tables(connection: Connection) -> None:
+    connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS saas_sched")
+    inspector = inspect(connection)
+    legacy_tables = set(inspector.get_table_names(schema="public"))
+    destination_tables = set(inspector.get_table_names(schema="saas_sched"))
+    platform_tables = (
+        "users", "tenants", "tenant_memberships", "platform_admins",
+        "platform_audit", "platform_schema_revisions", "saas_payments",
+        "saas_plans", "saas_subscriptions", "subscription_deletions",
+        "subscription_lifecycle_events", "subscription_support_requests",
+    )
+    for table in platform_tables:
+        if table not in legacy_tables:
+            continue
+        if table in destination_tables:
+            raise RuntimeError(f"Cannot move public.{table}: saas_sched.{table} already exists")
+        connection.exec_driver_sql(f"ALTER TABLE public.{table} SET SCHEMA saas_sched")
+
+
 def initialize_platform(connection: Connection) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(845773112)"))
+    relocate_platform_tables(connection)
     create_shared_tables(connection)
     revisions.create(connection, checkfirst=True)
 

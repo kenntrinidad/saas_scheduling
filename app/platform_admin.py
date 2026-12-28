@@ -150,9 +150,9 @@ def main() -> None:
         if args.existing_schema or args.check_connection or args.check_account:
             with engine.connect() as connection:
                 inspector = inspect(connection)
-                if not inspector.has_table("platform_admins", schema="public") or not inspector.has_table("users", schema="public"):
+                if not inspector.has_table("platform_admins", schema="saas_sched") or not inspector.has_table("users", schema="saas_sched"):
                     raise ValueError("Connected, but the scheduler's database tables are missing. Apply the deployment migrations first.")
-                columns = {column["name"] for column in inspector.get_columns("users", schema="public")}
+                columns = {column["name"] for column in inspector.get_columns("users", schema="saas_sched")}
                 if not {"is_active", "is_owner"} <= columns:
                     raise ValueError("Connected, but the legacy account fields migration is missing. Deploy it first.")
                 if not args.check_connection:

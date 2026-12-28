@@ -21,7 +21,7 @@ def create_shared_tables(connection):
 
 
 def workspace_schema_map(schema_name: str) -> dict:
-    return {None: "public", "workspace": schema_name}
+    return {None: "saas_sched", "workspace": schema_name}
 
 
 def provision_workspace(db: Session, owner: User, name: str) -> Tenant:

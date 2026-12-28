@@ -90,6 +90,7 @@ def enroll(app, name):
 def test_platform_billing_lifecycle(monkeypatch):
     from app.core.config import settings
     from app.core.database import Base, engine
+    from app.core.platform_migrations import relocate_platform_tables
     from app.core.security import hash_password
     from app.core.workspaces import create_shared_tables, workspace_schema_map, workspace_tables
     from app.models.client import Client
@@ -99,8 +100,8 @@ def test_platform_billing_lifecycle(monkeypatch):
 
     if engine.url != make_url(TEST_DATABASE) or engine.dialect.name != "postgresql":
         pytest.fail("DATABASE_URL must match SAAS_TEST_DATABASE_URL on a disposable PostgreSQL database")
-    if inspect(engine).get_table_names(schema="public"):
-        pytest.fail("The selected acceptance-test database must have an empty public schema")
+    if any(inspect(engine).get_table_names(schema=schema) for schema in ("public", "saas_sched")):
+        pytest.fail("The selected acceptance-test database must have empty public and saas_sched schemas")
 
     monkeypatch.setattr(settings, "SAAS_MONTHLY_AMOUNT", Decimal("450.00"))
     monkeypatch.setattr(settings, "SAAS_CURRENCY", "PHP")
@@ -126,6 +127,7 @@ def test_platform_billing_lifecycle(monkeypatch):
                     must_change_password BOOLEAN NOT NULL {timestamp_ddl}
                 )
             """))
+        relocate_platform_tables(connection)
         create_shared_tables(connection)
         connection.execute(CreateSchema("tenant_existing_check"))
         connection.execution_options(schema_translate_map=workspace_schema_map("tenant_existing_check"))
@@ -134,7 +136,7 @@ def test_platform_billing_lifecycle(monkeypatch):
         if text_user_ids:
             legacy_user_id = "legacy-active-user"
             db.execute(text(f"""
-                INSERT INTO public.users (id, username, email, password_hash, role, status, must_change_password {timestamp_columns})
+                INSERT INTO saas_sched.users (id, username, email, password_hash, role, status, must_change_password {timestamp_columns})
                 VALUES
                     (:id, 'existing', 'existing@example.com', :hash, 'owner', 'active', false {timestamp_values}),
                     ('legacy-disabled-user', 'disabled', 'disabled@example.com', :hash, 'owner', 'suspended', false {timestamp_values})
@@ -181,7 +183,7 @@ def test_platform_billing_lifecycle(monkeypatch):
     assert isinstance(me["id"], str if text_user_ids else int)
     if required_timestamps:
         with Session(engine) as db:
-            created, updated = db.execute(text("SELECT created_at, updated_at FROM public.users WHERE id = :id"),
+            created, updated = db.execute(text("SELECT created_at, updated_at FROM saas_sched.users WHERE id = :id"),
                                          {"id": me["id"]}).one()
         assert created is not None and updated >= created
     legacy_token = login(app, "existing@example.com")
